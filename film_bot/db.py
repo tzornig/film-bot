@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS films (
     year INTEGER
 );
 
+-- Caches the outcome of resolving one Letterboxd film-page slug to a TMDB id, so re-syncing a
+-- watchlist only pays for *newly added* films, not a live Letterboxd request per film every time.
+-- tmdb_id is NULL for slugs Letterboxd doesn't link to a TMDB movie (e.g. a TV mini-series).
+CREATE TABLE IF NOT EXISTS letterboxd_resolutions (
+    slug TEXT PRIMARY KEY,
+    tmdb_id INTEGER,
+    resolved_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS watchlist_films (
     watchlist_subscription_id INTEGER NOT NULL REFERENCES watchlist_subscriptions(id) ON DELETE CASCADE,
     film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,

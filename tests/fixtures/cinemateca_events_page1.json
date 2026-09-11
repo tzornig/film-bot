@@ -1,0 +1,29 @@
+{
+  "total_pages": 1,
+  "events": [
+    {
+      "title": "BACALHAU",
+      "start_date": "2026-09-10 20:30:00",
+      "url": "https://cinemateca.org.br/exibicao/bacalhau/",
+      "categories": [{"name": "Sessão"}]
+    },
+    {
+      "title": "BACALHAU",
+      "start_date": "2026-09-11 16:00:00",
+      "url": "https://cinemateca.org.br/exibicao/bacalhau/",
+      "categories": [{"name": "Sessão"}]
+    },
+    {
+      "title": "O ÚLTIMO PISTOLEIRO",
+      "start_date": "2026-09-10 18:00:00",
+      "url": "https://cinemateca.org.br/exibicao/o-ultimo-pistoleiro/",
+      "categories": [{"name": "Sessão"}]
+    },
+    {
+      "title": "MASTERCLASS | ALÉM DA ÚLTIMA SESSÃO",
+      "start_date": "2026-09-30 16:30:00",
+      "url": "https://cinemateca.org.br/evento/masterclass/",
+      "categories": [{"name": "Evento"}, {"name": "Cursos e debates"}]
+    }
+  ]
+}

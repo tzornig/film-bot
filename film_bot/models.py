@@ -38,6 +38,25 @@ class LetterboxdEntry:
 
 
 @dataclass
+class ResolvedScreening:
+    """A RawScreening once its raw_title has been resolved to a TMDB id (or not)."""
+
+    screening_id: int
+    venue_name: str
+    tmdb_id: int | None
+    raw_screening: RawScreening
+    canonical_title: str | None = None  # prefer this (e.g. TMDB's title) for display when known
+
+
+@dataclass
+class MatchSubscriber:
+    """The minimal view of a subscriber the matcher needs: who they are and what they want."""
+
+    id: int
+    watchlist_tmdb_ids: set[int]
+
+
+@dataclass
 class Match:
     """A screening that matches a subscriber's watchlist and hasn't been notified yet."""
 
