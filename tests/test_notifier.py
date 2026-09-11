@@ -1,0 +1,70 @@
+"""Tests for the WhatsApp notifier. All network calls go through httpx.MockTransport."""
+
+import dataclasses
+import json
+
+import httpx
+import pytest
+
+import film_bot.notifier as notifier_module
+from film_bot.notifier import NotifierError, send_screening_alert
+
+
+@pytest.fixture
+def with_fake_credentials(monkeypatch):
+    monkeypatch.setattr(
+        notifier_module,
+        "settings",
+        dataclasses.replace(
+            notifier_module.settings, whatsapp_access_token="fake-token", whatsapp_phone_number_id="123456"
+        ),
+    )
+
+
+def test_send_screening_alert_raises_without_credentials():
+    with pytest.raises(NotifierError):
+        send_screening_alert("+5511999999999", "Cría cuervos", "Cinemateca Brasileira", "12/09", "https://example.org")
+
+
+def test_send_screening_alert_posts_the_expected_payload(with_fake_credentials):
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["auth"] = request.headers.get("authorization")
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, content=json.dumps({"messages": [{"id": "wamid.abc123"}]}))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        message_id = send_screening_alert(
+            "+5511999999999",
+            "Cría cuervos",
+            "Cinemateca Brasileira",
+            "12/09, 18h",
+            "https://cinemateca.org.br/exibicao/cria-cuervos/",
+            client=client,
+        )
+
+    assert message_id == "wamid.abc123"
+    assert captured["url"].endswith("/123456/messages")
+    assert captured["auth"] == "Bearer fake-token"
+    assert captured["body"]["to"] == "+5511999999999"
+    assert captured["body"]["template"]["name"] == "screening_alert"
+    params = captured["body"]["template"]["components"][0]["parameters"]
+    assert [p["text"] for p in params] == [
+        "Cría cuervos",
+        "Cinemateca Brasileira",
+        "12/09, 18h",
+        "https://cinemateca.org.br/exibicao/cria-cuervos/",
+    ]
+
+
+def test_send_screening_alert_raises_on_an_error_response(with_fake_credentials):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, content=json.dumps({"error": {"message": "Template not approved"}}))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(NotifierError):
+            send_screening_alert(
+                "+5511999999999", "Cría cuervos", "Cinemateca Brasileira", "12/09", "https://example.org", client=client
+            )
