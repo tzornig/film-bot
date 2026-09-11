@@ -5,6 +5,28 @@ them against Letterboxd watchlists, and pings subscribers on WhatsApp when a sav
 
 See `/Users/thomas/.claude/plans/wondrous-beaming-fox.md` for the full design and build order.
 
+## Status
+
+Built and verified against real data: Letterboxd watchlist sync, TMDB matching, and a working
+scraper for **Cinemateca Brasileira** (the first venue). Currently blocked on WhatsApp: Meta's
+free test number can't message Brazilian numbers (see the plan for why), so we're waiting on a
+Brazilian SIM to register a real production number before real pings go out.
+
+## Venues being onboarded
+
+| Venue | Status |
+|---|---|
+| Cinemateca Brasileira | ✅ Built and live-verified |
+| CineSesc + other Sesc units (Pinheiros, Pompeia, etc.) | Not started |
+| Cine Belas Artes (REAG) | Not started |
+| CCBB-SP | Not started |
+| IMS-SP | Not started |
+| CinUSP | Not started |
+| Cine Marquise | Not started |
+| CineSala | Not started |
+
+(Reserva Cultural was considered but left out of v1 by request.)
+
 ## Setup
 
 The machine's system Python is broken (framework Python 3.8 install is unusable, and Homebrew is
