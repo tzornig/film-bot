@@ -76,8 +76,12 @@ def resolve_best_match(
 ) -> TMDBResult | None:
     """Pick the most likely match for a cinema listing.
 
-    Prefers a result whose release year matches the listing's year (when the venue gives one);
-    otherwise falls back to TMDB's top-ranked (most relevant/popular) result.
+    Prefers an exact release-year match (when the venue gives one), then a release year within
+    one year of it — TMDB's `release_date` reflects a film's *original* release, which for
+    Brazilian theatrical/festival dates often lags the original by up to a year, so an overly
+    strict exact-year requirement would silently fall through to an unrelated top result instead
+    of the correct film. Falls back to TMDB's top-ranked (most relevant/popular) result only when
+    no year is given or nothing is close.
     """
     results = search_movie(title, year=year, client=client)
     if not results:
@@ -85,5 +89,8 @@ def resolve_best_match(
     if year:
         for result in results:
             if result.release_year == year:
+                return result
+        for result in results:
+            if result.release_year is not None and abs(result.release_year - year) <= 1:
                 return result
     return results[0]

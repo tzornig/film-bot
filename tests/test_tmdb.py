@@ -32,8 +32,9 @@ def with_fake_api_key(monkeypatch):
     monkeypatch.setattr(tmdb_module, "settings", dataclasses.replace(tmdb_module.settings, tmdb_api_key="fake-key"))
 
 
-def test_search_movie_raises_without_an_api_key():
-    # settings.tmdb_api_key is "" by default in the test environment (no .env present).
+def test_search_movie_raises_without_an_api_key(monkeypatch):
+    # Force an empty key regardless of whatever's in the local .env.
+    monkeypatch.setattr(tmdb_module, "settings", dataclasses.replace(tmdb_module.settings, tmdb_api_key=""))
     with pytest.raises(TMDBError):
         search_movie("Adoráveis Mulheres")
 
@@ -64,6 +65,27 @@ def test_resolve_best_match_prefers_matching_year(with_fake_api_key):
     # Without the year hint the 2019 version (first/most relevant result) would win instead.
     assert match is not None
     assert match.tmdb_id == 4488
+
+
+def test_resolve_best_match_allows_a_one_year_regional_release_lag(with_fake_api_key):
+    # The correct film (release_year 2020, e.g. a Brazilian release lagging the original by a
+    # year) is deliberately NOT first, so this only passes if the +/-1 fallback actually runs —
+    # not because it happens to already be TMDB's top result.
+    response = {
+        "results": [
+            {"id": 1, "title": "Unrelated Film", "original_title": "Unrelated Film", "release_date": "1968-01-01"},
+            {"id": 2, "title": "Adoráveis Mulheres", "original_title": "Little Women", "release_date": "2020-01-09"},
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(response))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        match = resolve_best_match("Adoráveis Mulheres", year=2019, client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 2
 
 
 def test_resolve_best_match_falls_back_to_top_result_without_a_year(with_fake_api_key):
