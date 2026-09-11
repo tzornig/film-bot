@@ -21,6 +21,10 @@ class RawScreening:
     detail_url: str | None = None
     run_start_date: date | None = None
     run_end_date: date | None = None
+    # From a venue's own tech sheet, when available - resolving by original title + year is far
+    # more reliable than the bare (often generic) local-language title alone. See cinemateca.py.
+    original_title: str | None = None
+    film_year: int | None = None
 
     def dedup_key(self) -> str:
         """Stable key identifying this run, so re-scraping it updates in place, not duplicates."""

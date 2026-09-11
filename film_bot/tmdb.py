@@ -8,6 +8,9 @@ search would miss most Portuguese-titled listings.
 
 from __future__ import annotations
 
+import difflib
+import re
+import unicodedata
 from dataclasses import dataclass
 
 import httpx
@@ -15,6 +18,16 @@ import httpx
 from film_bot.config import settings
 
 TMDB_API_BASE = "https://api.themoviedb.org/3"
+
+# How close a candidate's title has to be to the query to be trusted at all. TMDB's search ranks
+# by general relevance/popularity, not title match quality - for an obscure or TMDB-unindexed
+# title (common with repertory/experimental cinema) that can surface a completely unrelated but
+# more popular film that merely shares a word (e.g. "LOST, LOST, LOST" -> "Lost Highway", found
+# live against a real Cinemateca listing). Empirically, genuine matches score at or near 1.0 on
+# at least one of {pt-BR title, original title} even for heavily retitled Brazilian releases
+# (TMDB's own pt-BR title *is* the real marketing title), while the false positive above scored
+# 0.385 - this threshold sits with a comfortable margin on both sides.
+MIN_TITLE_SIMILARITY = 0.6
 
 
 class TMDBError(RuntimeError):
@@ -71,26 +84,63 @@ def search_movie(
             client.close()
 
 
+def _normalize_title(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = re.sub(r"[^a-z0-9 ]", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _title_similarity(query: str, result: TMDBResult) -> float:
+    """Best-case similarity between the query and either of the candidate's titles.
+
+    Combines a character-level ratio with word-overlap (Jaccard), taking the *minimum* of the
+    two for each candidate title. Character ratio alone over-scores a short, repetitive query
+    against any longer title sharing one common word — "LOST, LOST, LOST" scored 0.62 against
+    "The Lost Bus" on that measure alone (found live, a real false positive after the first fix
+    attempt only guarded against a different wrong match). Word overlap alone would unfairly
+    penalize titles that legitimately differ by punctuation or a subtitle. Requiring both to
+    agree keeps genuine matches — which score ~1.0 on both, since TMDB's own pt-BR title
+    generally *is* the venue's listed title — while rejecting incidental word-sharing between
+    otherwise unrelated films.
+    """
+    query_n = _normalize_title(query)
+    query_tokens = set(query_n.split())
+    best = 0.0
+    for candidate_title in (result.title, result.original_title):
+        candidate_n = _normalize_title(candidate_title)
+        if not candidate_n:
+            continue
+        char_ratio = difflib.SequenceMatcher(None, query_n, candidate_n).ratio()
+        candidate_tokens = set(candidate_n.split())
+        union = query_tokens | candidate_tokens
+        jaccard = len(query_tokens & candidate_tokens) / len(union) if union else 0.0
+        best = max(best, min(char_ratio, jaccard))
+    return best
+
+
 def resolve_best_match(
     title: str, year: int | None = None, client: httpx.Client | None = None
 ) -> TMDBResult | None:
-    """Pick the most likely match for a cinema listing.
+    """Pick the most likely match for a cinema listing, or None if nothing is trustworthy.
 
-    Prefers an exact release-year match (when the venue gives one), then a release year within
-    one year of it — TMDB's `release_date` reflects a film's *original* release, which for
-    Brazilian theatrical/festival dates often lags the original by up to a year, so an overly
-    strict exact-year requirement would silently fall through to an unrelated top result instead
-    of the correct film. Falls back to TMDB's top-ranked (most relevant/popular) result only when
-    no year is given or nothing is close.
+    First discards any candidate whose title isn't actually close to the query (see
+    MIN_TITLE_SIMILARITY) — TMDB will happily return *a* top result by relevance/popularity even
+    when nothing it has is really a match, and treating that as a match would misidentify what's
+    screening. Among what's left, prefers an exact release-year match (when the venue gives one),
+    then a release year within one year of it — TMDB's `release_date` reflects a film's
+    *original* release, which for Brazilian theatrical/festival dates often lags by up to a year.
+    Falls back to the top-ranked plausible result only when no year is given or nothing is close.
     """
     results = search_movie(title, year=year, client=client)
-    if not results:
+    plausible = [r for r in results if _title_similarity(title, r) >= MIN_TITLE_SIMILARITY]
+    if not plausible:
         return None
     if year:
-        for result in results:
+        for result in plausible:
             if result.release_year == year:
                 return result
-        for result in results:
+        for result in plausible:
             if result.release_year is not None and abs(result.release_year - year) <= 1:
                 return result
-    return results[0]
+    return plausible[0]

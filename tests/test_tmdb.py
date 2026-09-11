@@ -56,8 +56,17 @@ def test_search_movie_parses_results(with_fake_api_key):
 
 
 def test_resolve_best_match_prefers_matching_year(with_fake_api_key):
+    # Both candidates share a title close enough to the query to pass the similarity check, so
+    # this isolates year-preference specifically, separate from title-similarity filtering.
+    response = {
+        "results": [
+            {"id": 331482, "title": "Adoráveis Mulheres", "original_title": "Little Women", "release_date": "2019-12-25"},
+            {"id": 4488, "title": "Adoráveis Mulheres", "original_title": "Little Women", "release_date": "1994-12-21"},
+        ]
+    }
+
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=json.dumps(SEARCH_RESPONSE))
+        return httpx.Response(200, content=json.dumps(response))
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         match = resolve_best_match("Adoráveis Mulheres", year=1994, client=client)
@@ -97,6 +106,73 @@ def test_resolve_best_match_falls_back_to_top_result_without_a_year(with_fake_ap
 
     assert match is not None
     assert match.tmdb_id == 331482
+
+
+def test_resolve_best_match_rejects_an_unrelated_top_result(with_fake_api_key):
+    # Reproduces a real false positive hit live against Cinemateca Brasileira: "LOST, LOST,
+    # LOST" (Jonas Mekas, 1976) isn't well-indexed on TMDB, so its search returned "Lost
+    # Highway" as the top "relevant" result purely by sharing the word "Lost" - a completely
+    # different film. This must resolve to None (unresolved, safe to log/skip), not a mismatch.
+    response = {
+        "results": [
+            {"id": 638, "title": "A Estrada Perdida", "original_title": "Lost Highway", "release_date": "1997-01-01"},
+            {
+                "id": 572802,
+                "title": "Aquaman 2: O Reino Perdido",
+                "original_title": "Aquaman and the Lost Kingdom",
+                "release_date": "2023-01-01",
+            },
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(response))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert resolve_best_match("LOST, LOST, LOST", client=client) is None
+
+
+def test_resolve_best_match_rejects_incidental_word_overlap_on_a_repetitive_title(with_fake_api_key):
+    # A second real false positive found live: after fixing the "Lost Highway" case, "LOST,
+    # LOST, LOST" still matched "The Lost Bus" - character-ratio alone is fooled by a
+    # short/repetitive query sharing one word with a longer title. Word-overlap (Jaccard) must
+    # also agree, not just character similarity.
+    response = {
+        "results": [
+            {"id": 1236470, "title": "O Ônibus Perdido", "original_title": "The Lost Bus", "release_date": "2025-01-01"},
+            {"id": 1547, "title": "Os Garotos Perdidos", "original_title": "The Lost Boys", "release_date": "1987-01-01"},
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(response))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert resolve_best_match("LOST, LOST, LOST", client=client) is None
+
+
+def test_resolve_best_match_still_finds_a_heavily_retitled_brazilian_release(with_fake_api_key):
+    # A creative (not literal) Brazilian retitling should still match via the pt-BR `title`
+    # field, even though it shares almost no words with the original title.
+    response = {
+        "results": [
+            {
+                "id": 1,
+                "title": "Se Beber, Não Case!",
+                "original_title": "The Hangover",
+                "release_date": "2009-06-05",
+            }
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(response))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        match = resolve_best_match("Se Beber, Não Case!", client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 1
 
 
 def test_resolve_best_match_returns_none_when_no_results(with_fake_api_key):

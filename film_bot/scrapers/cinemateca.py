@@ -7,13 +7,16 @@ https://cinemateca.org.br/wp-json/tribe/events/v1/events
 
 from __future__ import annotations
 
+import re
+import time
 from collections import defaultdict
 from datetime import datetime
 
 import httpx
+from bs4 import BeautifulSoup
 
 from film_bot.models import RawScreening
-from film_bot.scrapers.base import make_client
+from film_bot.scrapers.base import REQUEST_DELAY_SECONDS, make_client
 
 SLUG = "cinemateca-brasileira"
 NAME = "Cinemateca Brasileira"
@@ -65,6 +68,35 @@ def _group_into_screenings(events: list[dict]) -> list[RawScreening]:
     return screenings
 
 
+def _parse_year(value: str) -> int | None:
+    match = re.search(r"\d{4}", value)
+    return int(match.group()) if match else None
+
+
+def _fetch_technical_sheet(client: httpx.Client, detail_url: str) -> dict[str, str]:
+    """Extract a film's detail-page tech sheet (Ano, Título original, Direção, ...).
+
+    This is what makes repertory/classic titles resolve reliably: the calendar API only gives a
+    bare, often generic Portuguese title with no year, which is easily confused with an
+    unrelated, more popular modern film sharing that title — e.g. "A MÃE" is Pudovkin's 1926
+    "Mat", not the 2023 Netflix film "The Mother" (found live, a real false positive). The
+    detail page's tech sheet gives both the original title and the year, resolving that.
+    """
+    resp = client.get(detail_url)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+    fields: dict[str, str] = {}
+    for label_div in soup.select("div.film-description-column div.font-medium"):
+        label = label_div.get_text(strip=True)
+        value = label_div.parent.get_text(strip=True)
+        if value.startswith(label):
+            value = value[len(label) :].strip()
+        key = label.strip().lower()
+        if key and value and key not in fields:
+            fields[key] = value
+    return fields
+
+
 class CinematecaScraper:
     slug = SLUG
     name = NAME
@@ -72,4 +104,15 @@ class CinematecaScraper:
     def fetch_screenings(self) -> list[RawScreening]:
         with make_client() as client:
             events = _fetch_raw_events(client)
-        return _group_into_screenings(events)
+            screenings = _group_into_screenings(events)
+            for screening in screenings:
+                if not screening.detail_url:
+                    continue
+                try:
+                    fields = _fetch_technical_sheet(client, screening.detail_url)
+                except httpx.HTTPError:
+                    continue  # enrichment only - resolution just falls back to the raw title
+                screening.original_title = fields.get("título original")
+                screening.film_year = _parse_year(fields.get("ano", ""))
+                time.sleep(REQUEST_DELAY_SECONDS)
+        return screenings

@@ -66,19 +66,34 @@ def main() -> None:
 
     print("Resolving each listing to a TMDB id...")
     resolved: list[ResolvedScreening] = []
-    for i, raw in enumerate(raw_screenings):
-        result = resolve_best_match(raw.raw_title)
-        if result is None:
-            print(f"  could not resolve: {raw.raw_title!r}")
-        resolved.append(
-            ResolvedScreening(
-                screening_id=i,  # a throwaway id for this one-off run, not a persisted DB id
-                venue_name=CinematecaScraper.name,
-                tmdb_id=result.tmdb_id if result else None,
-                raw_screening=raw,
-                canonical_title=result.original_title if result else None,
+    with get_connection() as conn:
+        for i, raw in enumerate(raw_screenings):
+            # Prefer the venue's own tech-sheet data (original title + year) when available - a
+            # bare local-language title alone can be confused with an unrelated, more popular
+            # film sharing that title (see film_bot/tmdb.py's MIN_TITLE_SIMILARITY docstring).
+            query_title = raw.original_title or raw.raw_title
+            result = resolve_best_match(query_title, year=raw.film_year)
+            if result is None:
+                print(f"  could not resolve: {raw.raw_title!r}")
+                canonical_title = None
+            else:
+                # Prefer the title as it actually appears on a Letterboxd watchlist (already
+                # cached in `films` from syncing above) over TMDB's original_title, which for a
+                # non-English film is that film's own native title (e.g. 愛のコリーダ), not the
+                # English title a subscriber would recognize.
+                cached = conn.execute(
+                    "SELECT canonical_title FROM films WHERE tmdb_id = ?", (result.tmdb_id,)
+                ).fetchone()
+                canonical_title = cached["canonical_title"] if cached else result.original_title
+            resolved.append(
+                ResolvedScreening(
+                    screening_id=i,  # a throwaway id for this one-off run, not a persisted DB id
+                    venue_name=CinematecaScraper.name,
+                    tmdb_id=result.tmdb_id if result else None,
+                    raw_screening=raw,
+                    canonical_title=canonical_title,
+                )
             )
-        )
 
     matches = find_new_matches(resolved, match_subscribers, already_notified=set())
 
