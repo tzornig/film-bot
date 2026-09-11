@@ -1,0 +1,51 @@
+"""Shared dataclasses used across scraping, matching, and notification."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+
+
+@dataclass
+class RawScreening:
+    """One film's run at a venue, as scraped from that venue's programming page.
+
+    Scrapers should group same-film listings into a single run (one entry with multiple
+    showtimes) rather than emitting one RawScreening per showtime — otherwise a two-week run
+    would generate a separate notification for every single showtime.
+    """
+
+    venue_slug: str
+    raw_title: str
+    showtimes: list[datetime]
+    detail_url: str | None = None
+    run_start_date: date | None = None
+    run_end_date: date | None = None
+
+    def dedup_key(self) -> str:
+        """Stable key identifying this run, so re-scraping it updates in place, not duplicates."""
+        start = self.run_start_date or (self.showtimes[0].date() if self.showtimes else None)
+        return f"{self.venue_slug}:{self.raw_title.strip().lower()}:{start}"
+
+
+@dataclass
+class LetterboxdEntry:
+    """One film on a Letterboxd watchlist, before TMDB resolution."""
+
+    slug: str
+    title: str
+    year: int | None
+
+
+@dataclass
+class Match:
+    """A screening that matches a subscriber's watchlist and hasn't been notified yet."""
+
+    subscriber_id: int
+    screening_id: int
+    film_title: str
+    venue_name: str
+    run_start_date: date | None
+    run_end_date: date | None
+    showtimes: list[datetime]
+    detail_url: str | None
