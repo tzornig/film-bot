@@ -53,11 +53,21 @@ class ResolvedScreening:
 
 
 @dataclass
+class WatchlistSource:
+    """One Letterboxd watchlist a subscriber follows - their own, or someone else's they've
+    opted into (e.g. a partner's) - so a match can say whose list it came from."""
+
+    owner_display_name: str
+    is_own: bool
+    tmdb_ids: set[int]
+
+
+@dataclass
 class MatchSubscriber:
     """The minimal view of a subscriber the matcher needs: who they are and what they want."""
 
     id: int
-    watchlist_tmdb_ids: set[int]
+    watchlists: list[WatchlistSource]
 
 
 @dataclass
@@ -65,6 +75,10 @@ class Match:
     """A screening that matches a subscriber's watchlist and hasn't been notified yet."""
 
     subscriber_id: int
+    # Whose watchlist produced this match - the subscriber's own takes priority over a followed
+    # watchlist when a film happens to be on both (see matcher._find_matching_source).
+    watchlist_owner_display_name: str
+    is_own_watchlist: bool
     screening_id: int
     film_title: str
     venue_name: str

@@ -7,10 +7,12 @@ See `/Users/thomas/.claude/plans/wondrous-beaming-fox.md` for the full design an
 
 ## Status
 
-Built and verified against real data: Letterboxd watchlist sync, TMDB matching, and a working
-scraper for **Cinemateca Brasileira** (the first venue). Currently blocked on WhatsApp: Meta's
-free test number can't message Brazilian numbers (see the plan for why), so we're waiting on a
-Brazilian SIM to register a real production number before real pings go out.
+Built and verified against real data: Letterboxd watchlist sync (including cross-following a
+partner's watchlist), TMDB matching, a working scraper for **Cinemateca Brasileira** (the first
+venue), a production WhatsApp number sending approved templates, and `film_bot/pipeline.py`
+tying it all together with dedup via `notifications_sent`. Run it with
+`python scripts/run_pipeline.py` (add `--dry-run` to log matches instead of sending); not yet
+wired up to a recurring schedule (cron/systemd timer) on a real server.
 
 ## Venues being onboarded
 

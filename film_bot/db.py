@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS watchlist_subscriptions (
     id INTEGER PRIMARY KEY,
     subscriber_id INTEGER NOT NULL REFERENCES subscribers(id) ON DELETE CASCADE,
     letterboxd_username TEXT NOT NULL,
+    -- Whether this is the subscriber's own watchlist vs. one they follow (e.g. a partner's) -
+    -- the pipeline needs this to pick screening_alert vs. screening_alert_followed and to know
+    -- whose name to credit a match to. See matcher.WatchlistSource.
+    is_own INTEGER NOT NULL DEFAULT 0,
     last_synced_at TEXT,
     UNIQUE (subscriber_id, letterboxd_username)
 );
@@ -84,6 +88,23 @@ CREATE TABLE IF NOT EXISTS notifications_sent (
 """
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """One-off schema migrations for DBs created before a column existed.
+
+    `CREATE TABLE IF NOT EXISTS` in SCHEMA only covers brand-new DBs, so a column added to an
+    existing table needs its own ALTER TABLE here, run once (guarded by checking it's missing).
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(watchlist_subscriptions)")}
+    if "is_own" not in columns:
+        conn.execute("ALTER TABLE watchlist_subscriptions ADD COLUMN is_own INTEGER NOT NULL DEFAULT 0")
+        # Backfill for rows that predate this column: a subscriber's first-ever subscription was
+        # always their own watchlist (following someone else's was only added later).
+        conn.execute(
+            "UPDATE watchlist_subscriptions SET is_own = 1 WHERE id IN "
+            "(SELECT MIN(id) FROM watchlist_subscriptions GROUP BY subscriber_id)"
+        )
+
+
 def init_db(db_path: Path | None = None) -> None:
     """Create the schema if it doesn't exist yet. Safe to call on every startup."""
     path = db_path or settings.db_path
@@ -91,6 +112,7 @@ def init_db(db_path: Path | None = None) -> None:
     with sqlite3.connect(path) as conn:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.executescript(SCHEMA)
+        _migrate(conn)
 
 
 @contextmanager

@@ -7,7 +7,20 @@ scheduled pipeline.
 
 from __future__ import annotations
 
-from film_bot.models import Match, MatchSubscriber, ResolvedScreening
+from film_bot.models import Match, MatchSubscriber, ResolvedScreening, WatchlistSource
+
+
+def _find_matching_source(subscriber: MatchSubscriber, tmdb_id: int) -> WatchlistSource | None:
+    """Which of a subscriber's watchlists (if any) has this film — their own takes priority over
+    a followed watchlist when a film happens to be on both, since "it's on your list" is more
+    relevant to them than "it's on someone else's list" even if also true."""
+    own = next((w for w in subscriber.watchlists if w.is_own), None)
+    if own is not None and tmdb_id in own.tmdb_ids:
+        return own
+    for watchlist in subscriber.watchlists:
+        if not watchlist.is_own and tmdb_id in watchlist.tmdb_ids:
+            return watchlist
+    return None
 
 
 def find_new_matches(
@@ -27,7 +40,8 @@ def find_new_matches(
         if screening.tmdb_id is None:
             continue
         for subscriber in subscribers:
-            if screening.tmdb_id not in subscriber.watchlist_tmdb_ids:
+            source = _find_matching_source(subscriber, screening.tmdb_id)
+            if source is None:
                 continue
             if (subscriber.id, screening.screening_id) in already_notified:
                 continue
@@ -35,6 +49,8 @@ def find_new_matches(
             matches.append(
                 Match(
                     subscriber_id=subscriber.id,
+                    watchlist_owner_display_name=source.owner_display_name,
+                    is_own_watchlist=source.is_own,
                     screening_id=screening.screening_id,
                     film_title=screening.canonical_title or raw.raw_title,
                     venue_name=screening.venue_name,

@@ -12,17 +12,31 @@ from __future__ import annotations
 
 from film_bot.db import get_connection, init_db
 from film_bot.matcher import find_new_matches
-from film_bot.models import MatchSubscriber, ResolvedScreening
+from film_bot.models import MatchSubscriber, ResolvedScreening, WatchlistSource
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import resolve_best_match
 
-# Placeholder numbers - not real WhatsApp numbers yet (that's build step 5). They only need to be
-# unique for this checkpoint.
+# Thomas's number is real (WhatsApp production pipeline confirmed working 2026-09-15).
+# Girlfriend's is still a placeholder - only needs to be unique for this checkpoint until we have
+# her real WhatsApp number.
+# `follows_letterboxd_username` opts a subscriber into a second, followed watchlist (e.g. a
+# partner's) alongside their own - matches from it are labelled with that person's display_name.
 SUBSCRIBERS = [
-    {"whatsapp_number": "+000000000001", "display_name": "Thomas", "letterboxd_username": "tzornig"},
-    {"whatsapp_number": "+000000000002", "display_name": "Girlfriend", "letterboxd_username": "acrowlookedatme"},
+    {
+        "whatsapp_number": "5511988887777",
+        "display_name": "Thomas",
+        "letterboxd_username": "tzornig",
+        "follows_letterboxd_username": "acrowlookedatme",
+    },
+    {
+        "whatsapp_number": "+000000000002",
+        "display_name": "Giulia",
+        "letterboxd_username": "acrowlookedatme",
+        "follows_letterboxd_username": "tzornig",
+    },
 ]
+_DISPLAY_NAME_BY_USERNAME = {s["letterboxd_username"]: s["display_name"] for s in SUBSCRIBERS}
 
 
 def _upsert_subscriber(conn, whatsapp_number: str, display_name: str) -> int:
@@ -34,11 +48,11 @@ def _upsert_subscriber(conn, whatsapp_number: str, display_name: str) -> int:
     return conn.execute("SELECT id FROM subscribers WHERE whatsapp_number = ?", (whatsapp_number,)).fetchone()["id"]
 
 
-def _upsert_watchlist_subscription(conn, subscriber_id: int, letterboxd_username: str) -> int:
+def _upsert_watchlist_subscription(conn, subscriber_id: int, letterboxd_username: str, is_own: bool) -> int:
     conn.execute(
-        "INSERT INTO watchlist_subscriptions (subscriber_id, letterboxd_username) VALUES (?, ?) "
-        "ON CONFLICT(subscriber_id, letterboxd_username) DO NOTHING",
-        (subscriber_id, letterboxd_username),
+        "INSERT INTO watchlist_subscriptions (subscriber_id, letterboxd_username, is_own) VALUES (?, ?, ?) "
+        "ON CONFLICT(subscriber_id, letterboxd_username) DO UPDATE SET is_own = excluded.is_own",
+        (subscriber_id, letterboxd_username, int(is_own)),
     )
     return conn.execute(
         "SELECT id FROM watchlist_subscriptions WHERE subscriber_id = ? AND letterboxd_username = ?",
@@ -53,12 +67,26 @@ def main() -> None:
     with get_connection() as conn:
         for sub in SUBSCRIBERS:
             subscriber_id = _upsert_subscriber(conn, sub["whatsapp_number"], sub["display_name"])
-            watchlist_id = _upsert_watchlist_subscription(conn, subscriber_id, sub["letterboxd_username"])
+
+            own_watchlist_id = _upsert_watchlist_subscription(conn, subscriber_id, sub["letterboxd_username"], is_own=True)
             print(f"Syncing {sub['display_name']}'s watchlist ({sub['letterboxd_username']})...")
-            newly_resolved = sync_watchlist(conn, watchlist_id, sub["letterboxd_username"])
-            tmdb_ids = get_watchlist_tmdb_ids(conn, watchlist_id)
-            print(f"  {len(tmdb_ids)} films resolved ({newly_resolved} newly fetched this run)")
-            match_subscribers.append(MatchSubscriber(id=subscriber_id, watchlist_tmdb_ids=tmdb_ids))
+            newly_resolved = sync_watchlist(conn, own_watchlist_id, sub["letterboxd_username"])
+            own_ids = get_watchlist_tmdb_ids(conn, own_watchlist_id)
+            print(f"  {len(own_ids)} films resolved ({newly_resolved} newly fetched this run)")
+            watchlists = [WatchlistSource(owner_display_name="you", is_own=True, tmdb_ids=own_ids)]
+
+            followed_username = sub.get("follows_letterboxd_username")
+            if followed_username:
+                followed_watchlist_id = _upsert_watchlist_subscription(
+                    conn, subscriber_id, followed_username, is_own=False
+                )
+                print(f"Syncing followed watchlist ({followed_username})...")
+                sync_watchlist(conn, followed_watchlist_id, followed_username)
+                followed_ids = get_watchlist_tmdb_ids(conn, followed_watchlist_id)
+                owner_name = _DISPLAY_NAME_BY_USERNAME.get(followed_username, followed_username)
+                watchlists.append(WatchlistSource(owner_display_name=owner_name, is_own=False, tmdb_ids=followed_ids))
+
+            match_subscribers.append(MatchSubscriber(id=subscriber_id, watchlists=watchlists))
 
     print("\nFetching Cinemateca Brasileira's current programming...")
     raw_screenings = CinematecaScraper().fetch_screenings()
@@ -107,7 +135,8 @@ def main() -> None:
                 if m.run_start_date == m.run_end_date
                 else f"{m.run_start_date} to {m.run_end_date}"
             )
-            print(f"  {name}: {m.film_title} at {m.venue_name}, {dates} -> {m.detail_url}")
+            source = "own list" if m.is_own_watchlist else f"{m.watchlist_owner_display_name}'s list"
+            print(f"  {name} ({source}): {m.film_title} at {m.venue_name}, {dates} -> {m.detail_url}")
 
 
 if __name__ == "__main__":

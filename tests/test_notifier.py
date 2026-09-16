@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 import film_bot.notifier as notifier_module
-from film_bot.notifier import NotifierError, send_screening_alert
+from film_bot.notifier import NotifierError, send_followed_screening_alert, send_screening_alert
 
 
 @pytest.fixture
@@ -53,6 +53,36 @@ def test_send_screening_alert_posts_the_expected_payload(with_fake_credentials):
     params = captured["body"]["template"]["components"][0]["parameters"]
     assert [p["text"] for p in params] == [
         "Cría cuervos",
+        "Cinemateca Brasileira",
+        "12/09, 18h",
+        "https://cinemateca.org.br/exibicao/cria-cuervos/",
+    ]
+
+
+def test_send_followed_screening_alert_posts_the_expected_payload(with_fake_credentials):
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, content=json.dumps({"messages": [{"id": "wamid.def456"}]}))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        message_id = send_followed_screening_alert(
+            "+5511999999999",
+            "Cría cuervos",
+            "Giulia",
+            "Cinemateca Brasileira",
+            "12/09, 18h",
+            "https://cinemateca.org.br/exibicao/cria-cuervos/",
+            client=client,
+        )
+
+    assert message_id == "wamid.def456"
+    assert captured["body"]["template"]["name"] == "screening_alert_followed"
+    params = captured["body"]["template"]["components"][0]["parameters"]
+    assert [p["text"] for p in params] == [
+        "Cría cuervos",
+        "Giulia",
         "Cinemateca Brasileira",
         "12/09, 18h",
         "https://cinemateca.org.br/exibicao/cria-cuervos/",

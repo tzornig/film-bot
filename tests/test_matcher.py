@@ -3,7 +3,7 @@
 from datetime import date, datetime
 
 from film_bot.matcher import find_new_matches
-from film_bot.models import MatchSubscriber, RawScreening, ResolvedScreening
+from film_bot.models import MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
 
 
 def _screening(screening_id: int, tmdb_id: int | None, title: str = "Some Film") -> ResolvedScreening:
@@ -20,20 +20,30 @@ def _screening(screening_id: int, tmdb_id: int | None, title: str = "Some Film")
     )
 
 
+def _own_watchlist(*tmdb_ids: int) -> WatchlistSource:
+    return WatchlistSource(owner_display_name="you", is_own=True, tmdb_ids=set(tmdb_ids))
+
+
+def _subscriber(id_: int, *tmdb_ids: int) -> MatchSubscriber:
+    return MatchSubscriber(id=id_, watchlists=[_own_watchlist(*tmdb_ids)])
+
+
 def test_matches_a_subscriber_whose_watchlist_contains_the_film():
     screening = _screening(screening_id=1, tmdb_id=331482)
-    subscriber = MatchSubscriber(id=10, watchlist_tmdb_ids={331482})
+    subscriber = _subscriber(10, 331482)
 
     matches = find_new_matches([screening], [subscriber], already_notified=set())
 
     assert len(matches) == 1
     assert matches[0].subscriber_id == 10
     assert matches[0].screening_id == 1
+    assert matches[0].is_own_watchlist is True
+    assert matches[0].watchlist_owner_display_name == "you"
 
 
 def test_no_match_when_film_is_not_on_the_watchlist():
     screening = _screening(screening_id=1, tmdb_id=331482)
-    subscriber = MatchSubscriber(id=10, watchlist_tmdb_ids={999})
+    subscriber = _subscriber(10, 999)
 
     matches = find_new_matches([screening], [subscriber], already_notified=set())
 
@@ -42,7 +52,7 @@ def test_no_match_when_film_is_not_on_the_watchlist():
 
 def test_unresolved_tmdb_id_never_matches_and_does_not_crash():
     screening = _screening(screening_id=1, tmdb_id=None)
-    subscriber = MatchSubscriber(id=10, watchlist_tmdb_ids={331482})
+    subscriber = _subscriber(10, 331482)
 
     matches = find_new_matches([screening], [subscriber], already_notified=set())
 
@@ -51,7 +61,7 @@ def test_unresolved_tmdb_id_never_matches_and_does_not_crash():
 
 def test_already_notified_pair_does_not_refire():
     screening = _screening(screening_id=1, tmdb_id=331482)
-    subscriber = MatchSubscriber(id=10, watchlist_tmdb_ids={331482})
+    subscriber = _subscriber(10, 331482)
 
     matches = find_new_matches([screening], [subscriber], already_notified={(10, 1)})
 
@@ -60,9 +70,43 @@ def test_already_notified_pair_does_not_refire():
 
 def test_two_subscribers_only_the_matching_one_gets_notified():
     screening = _screening(screening_id=1, tmdb_id=331482)
-    matching = MatchSubscriber(id=10, watchlist_tmdb_ids={331482})
-    non_matching = MatchSubscriber(id=20, watchlist_tmdb_ids={999})
+    matching = _subscriber(10, 331482)
+    non_matching = _subscriber(20, 999)
 
     matches = find_new_matches([screening], [matching, non_matching], already_notified=set())
 
     assert [m.subscriber_id for m in matches] == [10]
+
+
+def test_match_on_a_followed_watchlist_names_its_owner():
+    screening = _screening(screening_id=1, tmdb_id=331482)
+    subscriber = MatchSubscriber(
+        id=10,
+        watchlists=[
+            _own_watchlist(999),
+            WatchlistSource(owner_display_name="Camila", is_own=False, tmdb_ids={331482}),
+        ],
+    )
+
+    matches = find_new_matches([screening], [subscriber], already_notified=set())
+
+    assert len(matches) == 1
+    assert matches[0].is_own_watchlist is False
+    assert matches[0].watchlist_owner_display_name == "Camila"
+
+
+def test_film_on_both_own_and_followed_watchlist_prefers_own():
+    screening = _screening(screening_id=1, tmdb_id=331482)
+    subscriber = MatchSubscriber(
+        id=10,
+        watchlists=[
+            _own_watchlist(331482),
+            WatchlistSource(owner_display_name="Camila", is_own=False, tmdb_ids={331482}),
+        ],
+    )
+
+    matches = find_new_matches([screening], [subscriber], already_notified=set())
+
+    assert len(matches) == 1
+    assert matches[0].is_own_watchlist is True
+    assert matches[0].watchlist_owner_display_name == "you"
