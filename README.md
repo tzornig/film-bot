@@ -19,7 +19,8 @@ wired up to a recurring schedule (cron/systemd timer) on a real server.
 | Venue | Status |
 |---|---|
 | Cinemateca Brasileira | ✅ Built and live-verified |
-| CineSesc + other Sesc units (Pinheiros, Pompeia, etc.) | Not started |
+| CineSesc | ✅ Built and live-verified (no year-based disambiguation yet - see below) |
+| Other Sesc units (Pinheiros, Pompeia, etc.) | Not started |
 | Cine Belas Artes (REAG) | Not started |
 | CCBB-SP | Not started |
 | IMS-SP | Not started |

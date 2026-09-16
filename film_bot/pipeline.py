@@ -22,13 +22,14 @@ from film_bot.models import Match, MatchSubscriber, RawScreening, ResolvedScreen
 from film_bot.notifier import NotifierError, send_followed_screening_alert, send_screening_alert
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
+from film_bot.scrapers.cinesesc import CineSescScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
 
 logger = logging.getLogger(__name__)
 
 # Add each new venue scraper here as it's built (see README's venue table for what's left).
-SCRAPERS: list[Scraper] = [CinematecaScraper()]
+SCRAPERS: list[Scraper] = [CinematecaScraper(), CineSescScraper()]
 
 
 @dataclass
