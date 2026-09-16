@@ -204,6 +204,11 @@ def test_a_scraper_that_raises_does_not_crash_the_run(db_path, monkeypatch):
     assert result.matches_found == 0
 
 
+def test_format_date_summary_uses_brazilian_dd_mm_style():
+    assert pipeline_module._format_date_summary(date(2026, 9, 17), date(2026, 9, 17)) == "17/09"
+    assert pipeline_module._format_date_summary(date(2026, 9, 11), date(2026, 11, 11)) == "11/09 a 11/11"
+
+
 def test_two_screenings_of_the_same_film_at_the_same_venue_send_one_combined_message(
     db_path, fake_resolve, monkeypatch
 ):
@@ -221,8 +226,8 @@ def test_two_screenings_of_the_same_film_at_the_same_venue_send_one_combined_mes
     assert result.notifications_sent == 1  # one WhatsApp message, not two near-duplicates
     assert len(sent) == 1
     date_summary = sent[0][3]  # (to, film_title, venue_name, date_summary, link)
-    assert "2026-09-17" in date_summary
-    assert "2026-09-19" in date_summary
+    assert "17/09" in date_summary
+    assert "19/09" in date_summary
 
     conn = sqlite3.connect(db_path)
     # Both underlying screenings must still be recorded, or the second would look "unnotified"

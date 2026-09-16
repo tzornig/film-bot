@@ -182,13 +182,17 @@ def _already_notified(conn: sqlite3.Connection) -> set[tuple[int, int]]:
 
 
 def _format_date_summary(start: date | None, end: date | None) -> str:
+    """DD/MM, Portuguese-styled - subscribers are Brazilian and the message itself is in
+    Portuguese, so a bare ISO date (and an English "to" for a range) read oddly out of place."""
     if start is None:
         return ""
-    return str(start) if start == end else f"{start} to {end}"
+    if start == end:
+        return start.strftime("%d/%m")
+    return f"{start.strftime('%d/%m')} a {end.strftime('%d/%m')}"
 
 
 def _join_date_summaries(parts: list[str]) -> str:
-    """Combine several screenings' date summaries into one, e.g. "2026-09-17 e 2026-09-19" -
+    """Combine several screenings' date summaries into one, e.g. "17/09 e 19/09" -
     used when the same film has multiple runs a subscriber hasn't been notified about yet, so
     they get one message covering all of them instead of a separate near-duplicate text each."""
     parts = [p for p in parts if p]
