@@ -80,6 +80,7 @@ class Match:
     watchlist_owner_display_name: str
     is_own_watchlist: bool
     screening_id: int
+    tmdb_id: int
     film_title: str
     venue_name: str
     run_start_date: date | None

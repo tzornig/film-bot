@@ -187,46 +187,75 @@ def _format_date_summary(start: date | None, end: date | None) -> str:
     return str(start) if start == end else f"{start} to {end}"
 
 
+def _join_date_summaries(parts: list[str]) -> str:
+    """Combine several screenings' date summaries into one, e.g. "2026-09-17 e 2026-09-19" -
+    used when the same film has multiple runs a subscriber hasn't been notified about yet, so
+    they get one message covering all of them instead of a separate near-duplicate text each."""
+    parts = [p for p in parts if p]
+    if len(parts) <= 1:
+        return parts[0] if parts else ""
+    return ", ".join(parts[:-1]) + " e " + parts[-1]
+
+
+def _group_matches(matches: list[Match]) -> list[list[Match]]:
+    """Group matches so one subscriber gets one message per (film, venue) rather than one
+    message per individual screening - two runs of the same film at the same venue become a
+    single notification listing both dates, instead of two near-duplicate texts."""
+    groups: dict[tuple, list[Match]] = {}
+    order: list[tuple] = []
+    for match in matches:
+        key = (match.subscriber_id, match.tmdb_id, match.venue_name, match.is_own_watchlist)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(match)
+    return [groups[key] for key in order]
+
+
 def _record_notification(conn: sqlite3.Connection, match: Match) -> None:
     conn.execute(
         "INSERT INTO notifications_sent (subscriber_id, screening_id) VALUES (?, ?)",
         (match.subscriber_id, match.screening_id),
     )
     # Commit immediately, per match: a message that's already gone out over WhatsApp must never
-    # be re-sent because a *later* match in this run crashed before the outer connection closed.
+    # be re-sent because a *later* group in this run crashed before the outer connection closed.
     conn.commit()
 
 
-def _notify(conn: sqlite3.Connection, match: Match, whatsapp_number: str, dry_run: bool) -> bool:
-    date_summary = _format_date_summary(match.run_start_date, match.run_end_date)
-    link = match.detail_url or ""
+def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, dry_run: bool) -> bool:
+    representative = group[0]
+    date_summary = _join_date_summaries([_format_date_summary(m.run_start_date, m.run_end_date) for m in group])
+    link = next((m.detail_url for m in group if m.detail_url), "")
+
     if dry_run:
-        source = "own list" if match.is_own_watchlist else f"{match.watchlist_owner_display_name}'s list"
+        source = "own list" if representative.is_own_watchlist else f"{representative.watchlist_owner_display_name}'s list"
         logger.info(
             "[dry-run] would notify subscriber %d (%s): %s at %s, %s",
-            match.subscriber_id, source, match.film_title, match.venue_name, date_summary,
+            representative.subscriber_id, source, representative.film_title, representative.venue_name, date_summary,
         )
         return False
 
     try:
-        if match.is_own_watchlist:
-            send_screening_alert(whatsapp_number, match.film_title, match.venue_name, date_summary, link)
+        if representative.is_own_watchlist:
+            send_screening_alert(whatsapp_number, representative.film_title, representative.venue_name, date_summary, link)
         else:
             send_followed_screening_alert(
                 whatsapp_number,
-                match.film_title,
-                match.watchlist_owner_display_name,
-                match.venue_name,
+                representative.film_title,
+                representative.watchlist_owner_display_name,
+                representative.venue_name,
                 date_summary,
                 link,
             )
     except NotifierError as exc:
         logger.error(
-            "failed to notify subscriber %d about screening %d: %s", match.subscriber_id, match.screening_id, exc
+            "failed to notify subscriber %d about screening(s) %s: %s",
+            representative.subscriber_id, [m.screening_id for m in group], exc,
         )
         return False
 
-    _record_notification(conn, match)
+    for match in group:
+        _record_notification(conn, match)
     return True
 
 
@@ -247,13 +276,13 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
         logger.info("%d new match(es) found across %d screening(s)", len(matches), len(resolved_screenings))
 
         sent = 0
-        for match in matches:
+        for group in _group_matches(matches):
             row = conn.execute(
-                "SELECT whatsapp_number FROM subscribers WHERE id = ?", (match.subscriber_id,)
+                "SELECT whatsapp_number FROM subscribers WHERE id = ?", (group[0].subscriber_id,)
             ).fetchone()
             if row is None:
                 continue
-            if _notify(conn, match, row["whatsapp_number"], dry_run):
+            if _notify(conn, group, row["whatsapp_number"], dry_run):
                 sent += 1
 
         return PipelineResult(

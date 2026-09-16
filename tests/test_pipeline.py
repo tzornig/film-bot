@@ -204,6 +204,33 @@ def test_a_scraper_that_raises_does_not_crash_the_run(db_path, monkeypatch):
     assert result.matches_found == 0
 
 
+def test_two_screenings_of_the_same_film_at_the_same_venue_send_one_combined_message(
+    db_path, fake_resolve, monkeypatch
+):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    screenings = [
+        _screening(title="Cría cuervos", start=date(2026, 9, 17)),
+        _screening(title="Cría cuervos", start=date(2026, 9, 19)),
+    ]
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper(screenings)])
+    sent = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent.append(a) or "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.notifications_sent == 1  # one WhatsApp message, not two near-duplicates
+    assert len(sent) == 1
+    date_summary = sent[0][3]  # (to, film_title, venue_name, date_summary, link)
+    assert "2026-09-17" in date_summary
+    assert "2026-09-19" in date_summary
+
+    conn = sqlite3.connect(db_path)
+    # Both underlying screenings must still be recorded, or the second would look "unnotified"
+    # and re-fire as its own message on the next run.
+    assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 2
+    conn.close()
+
+
 def test_no_match_when_film_is_not_on_any_watchlist(db_path, fake_resolve, monkeypatch):
     _seed_subscriber(db_path, own_tmdb_ids=[999999])  # a different film
     monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])

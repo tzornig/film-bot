@@ -52,6 +52,7 @@ def find_new_matches(
                     watchlist_owner_display_name=source.owner_display_name,
                     is_own_watchlist=source.is_own,
                     screening_id=screening.screening_id,
+                    tmdb_id=screening.tmdb_id,
                     film_title=screening.canonical_title or raw.raw_title,
                     venue_name=screening.venue_name,
                     run_start_date=raw.run_start_date,
