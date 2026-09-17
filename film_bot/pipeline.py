@@ -252,9 +252,11 @@ def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, 
 
     try:
         if representative.is_own_watchlist:
-            send_screening_alert(whatsapp_number, representative.film_title, representative.venue_name, date_summary, link)
+            wamid = send_screening_alert(
+                whatsapp_number, representative.film_title, representative.venue_name, date_summary, link
+            )
         else:
-            send_followed_screening_alert(
+            wamid = send_followed_screening_alert(
                 whatsapp_number,
                 representative.film_title,
                 representative.watchlist_owner_display_name,
@@ -262,6 +264,16 @@ def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, 
                 date_summary,
                 link,
             )
+        # Log the message id the Graph API hands back. A 200 from /messages means *accepted*,
+        # never *delivered* - a message can still be dropped silently afterwards (this happened
+        # for real on 2026-09-16, likely marketing pacing). WhatsApp has no endpoint to query a
+        # message's status after the fact, so without the wamid in the log there is nothing to
+        # correlate a later webhook - or a support query - against.
+        logger.info(
+            "sent to subscriber %d: %s at %s, %s (wamid=%s, screenings=%s)",
+            representative.subscriber_id, representative.film_title, representative.venue_name,
+            date_summary, wamid, [m.screening_id for m in group],
+        )
     except NotifierError as exc:
         logger.error(
             "failed to notify subscriber %d about screening(s) %s: %s",
