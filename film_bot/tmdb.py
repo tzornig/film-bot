@@ -9,7 +9,9 @@ search would miss most Portuguese-titled listings.
 from __future__ import annotations
 
 import difflib
+import logging
 import re
+import time
 import unicodedata
 from dataclasses import dataclass
 
@@ -17,7 +19,16 @@ import httpx
 
 from film_bot.config import settings
 
+logger = logging.getLogger(__name__)
+
 TMDB_API_BASE = "https://api.themoviedb.org/3"
+
+# A scheduled run resolves dozens of titles in a row, so a single blip against TMDB is a routine
+# event rather than an exceptional one - one read timeout mid-run used to abort the whole pipeline
+# before any message went out (real failure, 2026-09-17). Retry the transient ones briefly, then
+# give up on that *one* title and let the run continue.
+TMDB_MAX_ATTEMPTS = 3
+TMDB_RETRY_BACKOFF_SECONDS = 2.0
 
 # How close a candidate's title has to be to the query to be trusted at all. TMDB's search ranks
 # by general relevance/popularity, not title match quality - for an obscure or TMDB-unindexed
@@ -31,7 +42,12 @@ MIN_TITLE_SIMILARITY = 0.6
 
 
 class TMDBError(RuntimeError):
-    """Raised when a TMDB request fails outright (missing/bad key, network error, etc.)."""
+    """Raised when a TMDB request fails outright (missing/bad key, network error, etc.).
+
+    Every httpx failure is deliberately funnelled into this one type: callers resolve titles in a
+    loop and want to skip just the one that failed, which they can only do if there is a single
+    exception type to catch (see pipeline._scrape_and_resolve).
+    """
 
 
 @dataclass
@@ -44,6 +60,34 @@ class TMDBResult:
 
 def _make_client(**kwargs: object) -> httpx.Client:
     return httpx.Client(timeout=15.0, **kwargs)  # type: ignore[arg-type]
+
+
+def _is_retryable(exc: httpx.HTTPError) -> bool:
+    """Whether a failed request is worth repeating: a timeout or connection blip, or a server-side
+    error/rate-limit. A 4xx other than 429 (bad key, malformed query) would fail identically on
+    every retry, so it is surfaced immediately instead."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError))
+
+
+def _get_with_retries(client: httpx.Client, url: str, params: dict) -> httpx.Response:
+    for attempt in range(1, TMDB_MAX_ATTEMPTS + 1):
+        try:
+            resp = client.get(url, params=params)
+            resp.raise_for_status()
+            return resp
+        except httpx.HTTPError as exc:
+            if attempt == TMDB_MAX_ATTEMPTS or not _is_retryable(exc):
+                raise TMDBError(f"TMDB request failed ({type(exc).__name__}): {exc}") from exc
+            delay = TMDB_RETRY_BACKOFF_SECONDS * attempt
+            logger.warning(
+                "TMDB request failed (attempt %d/%d), retrying in %.1fs: %s",
+                attempt, TMDB_MAX_ATTEMPTS, delay, exc,
+            )
+            time.sleep(delay)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _parse_result(item: dict) -> TMDBResult:
@@ -76,8 +120,7 @@ def search_movie(
         }
         if year:
             params["year"] = year
-        resp = client.get(f"{TMDB_API_BASE}/search/movie", params=params)
-        resp.raise_for_status()
+        resp = _get_with_retries(client, f"{TMDB_API_BASE}/search/movie", params)
         return [_parse_result(item) for item in resp.json().get("results", [])]
     finally:
         if owns_client:

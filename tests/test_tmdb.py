@@ -181,3 +181,68 @@ def test_resolve_best_match_returns_none_when_no_results(with_fake_api_key):
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert resolve_best_match("Some Obscure Title", client=client) is None
+
+
+def test_a_read_timeout_is_raised_as_tmdb_error_not_raw_httpx(with_fake_api_key, monkeypatch):
+    """A raw httpx.ReadTimeout escaping search_movie aborted a whole scheduled run on 2026-09-17 -
+    callers catch TMDBError, so every transport failure has to arrive as one."""
+    monkeypatch.setattr(tmdb_module.time, "sleep", lambda _s: None)
+    attempts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        raise httpx.ReadTimeout("The read operation timed out", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(TMDBError):
+            search_movie("Adoráveis Mulheres", client=client)
+
+    assert len(attempts) == tmdb_module.TMDB_MAX_ATTEMPTS
+
+
+def test_a_transient_timeout_is_retried_and_then_succeeds(with_fake_api_key, monkeypatch):
+    monkeypatch.setattr(tmdb_module.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
+        return httpx.Response(200, content=json.dumps(SEARCH_RESPONSE))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        results = search_movie("Adoráveis Mulheres", client=client)
+
+    assert calls["n"] == 2
+    assert len(results) == 2
+
+
+def test_a_client_error_is_not_retried(with_fake_api_key, monkeypatch):
+    """A bad key or malformed query fails identically every time - retrying just wastes the run."""
+    monkeypatch.setattr(tmdb_module.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(401, content=json.dumps({"status_message": "Invalid API key"}))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(TMDBError):
+            search_movie("Adoráveis Mulheres", client=client)
+
+    assert calls["n"] == 1
+
+
+def test_a_server_error_is_retried(with_fake_api_key, monkeypatch):
+    monkeypatch.setattr(tmdb_module.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503, content="upstream unavailable")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(TMDBError):
+            search_movie("Adoráveis Mulheres", client=client)
+
+    assert calls["n"] == tmdb_module.TMDB_MAX_ATTEMPTS

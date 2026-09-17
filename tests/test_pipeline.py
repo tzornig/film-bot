@@ -7,13 +7,14 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime
 
+import httpx
 import pytest
 
 import film_bot.pipeline as pipeline_module
 from film_bot.db import init_db
 from film_bot.models import RawScreening
 from film_bot.notifier import NotifierError
-from film_bot.tmdb import TMDBResult
+from film_bot.tmdb import TMDBError, TMDBResult
 
 
 class _FakeScraper:
@@ -244,3 +245,66 @@ def test_no_match_when_film_is_not_on_any_watchlist(db_path, fake_resolve, monke
 
     assert result.matches_found == 0
     assert result.notifications_sent == 0
+
+
+def test_a_tmdb_timeout_on_one_title_still_notifies_about_the_others(db_path, monkeypatch):
+    """The 2026-09-17 failure: a single TMDB read timeout propagated out of resolution and killed
+    the whole run, so nobody got any message at all - including for films already resolved."""
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    screenings = [
+        _screening(title="Timeout Film", start=date(2026, 9, 20)),
+        _screening(title="Cría cuervos", start=date(2026, 9, 21)),
+    ]
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper(screenings)])
+
+    def flaky_resolve(title, year=None, client=None):
+        if title == "Timeout Film":
+            raise TMDBError("TMDB request failed (ReadTimeout): The read operation timed out")
+        return TMDBResult(tmdb_id=331482, title=title, original_title=title, release_year=2026)
+
+    monkeypatch.setattr(pipeline_module, "resolve_best_match", flaky_resolve)
+    sent = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent.append(a) or "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.screenings_seen == 2
+    assert result.notifications_sent == 1  # the resolvable film's alert still goes out
+    assert len(sent) == 1
+
+
+def test_one_broken_scraper_does_not_block_another_venues_notifications(db_path, fake_resolve, monkeypatch):
+    class _ExplodingScraper(_FakeScraper):
+        slug = "exploding-venue"
+
+        def fetch_screenings(self):
+            raise ValueError("the venue changed its markup")
+
+    monkeypatch.setattr(
+        pipeline_module, "SCRAPERS", [_ExplodingScraper([]), _FakeScraper([_screening()])]
+    )
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    sent = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent.append(a) or "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.notifications_sent == 1
+    assert len(sent) == 1
+
+
+def test_a_failed_watchlist_sync_falls_back_to_the_stored_copy(db_path, fake_resolve, monkeypatch):
+    """A Letterboxd outage must not abort the run: the last synced watchlist is still in the DB."""
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+
+    def failing_sync(conn, *a, **kw):
+        raise httpx.ReadTimeout("letterboxd is slow")
+
+    monkeypatch.setattr(pipeline_module, "sync_watchlist", failing_sync)
+    sent = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent.append(a) or "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.notifications_sent == 1

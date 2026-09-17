@@ -17,6 +17,7 @@ from pathlib import Path
 import httpx
 
 from film_bot.db import get_connection, init_db
+from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
 from film_bot.models import Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
 from film_bot.notifier import NotifierError, send_followed_screening_alert, send_screening_alert
@@ -131,7 +132,17 @@ def _sync_all_watchlists(conn: sqlite3.Connection) -> None:
         "SELECT id, letterboxd_username FROM watchlist_subscriptions"
     ).fetchall()
     for sub in subscriptions:
-        newly_resolved = sync_watchlist(conn, sub["id"], sub["letterboxd_username"])
+        try:
+            newly_resolved = sync_watchlist(conn, sub["id"], sub["letterboxd_username"])
+        except (LetterboxdError, httpx.HTTPError) as exc:
+            # A watchlist that can't be fetched this run is stale, not lost - the previously
+            # synced copy is still in the DB and matching proceeds against it. Far better than
+            # aborting the run and sending nobody anything.
+            logger.warning(
+                "watchlist sync failed for %s, using last synced copy: %s",
+                sub["letterboxd_username"], exc,
+            )
+            continue
         logger.info(
             "synced watchlist_subscription %d (%s): %d newly resolved",
             sub["id"],
@@ -270,7 +281,15 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
     with get_connection(db_path) as conn:
         resolved_screenings: list[ResolvedScreening] = []
         for scraper in SCRAPERS:
-            resolved_screenings.extend(_scrape_and_resolve(conn, scraper))
+            try:
+                resolved_screenings.extend(_scrape_and_resolve(conn, scraper))
+            except Exception:
+                # Last-resort guard: whatever one venue's scraper/resolution does (a site changing
+                # its markup, an unexpected network error), the other venues' matches - and the
+                # notifications for them - still go out. A run that sends nothing is the worst
+                # outcome, since a missed screening can't be re-sent after the fact.
+                logger.exception("scraper %s raised, skipping this run", scraper.slug)
+                conn.rollback()
 
         _sync_all_watchlists(conn)
 
