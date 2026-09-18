@@ -108,6 +108,26 @@ def test_resolve_best_match_falls_back_to_top_result_without_a_year(with_fake_ap
     assert match.tmdb_id == 331482
 
 
+def test_resolve_best_match_prefers_the_closest_title_over_tmdbs_ranking(with_fake_api_key):
+    # Real case from a Sesc listing with no year: TMDB ranks a more popular, merely similar title
+    # first, while the exact title (Ozon's film) sits below it.
+    response = {
+        "results": [
+            {"id": 641934, "title": "Está Tudo Bem Comigo?", "original_title": "X", "release_date": "2024-01-01"},
+            {"id": 735726, "title": "Está Tudo Bem", "original_title": "Tout s'est bien passé", "release_date": "2022-01-01"},
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(response))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        match = resolve_best_match("Está tudo bem", client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 735726
+
+
 def test_resolve_best_match_rejects_an_unrelated_top_result(with_fake_api_key):
     # Reproduces a real false positive hit live against Cinemateca Brasileira: "LOST, LOST,
     # LOST" (Jonas Mekas, 1976) isn't well-indexed on TMDB, so its search returned "Lost

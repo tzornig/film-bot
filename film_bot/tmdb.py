@@ -330,6 +330,11 @@ def _pick(
     client: httpx.Client | None,
 ) -> TMDBResult | None:
     plausible = [r for r in results if _title_similarity(title, r) >= MIN_TITLE_SIMILARITY]
+    # Closest title first, TMDB's relevance order only breaking ties: with no year to go on,
+    # "Está tudo bem" otherwise went to the more popular "Está Tudo Bem Comigo?" (0.7) over Ozon's
+    # "Está Tudo Bem" (1.0), found in a benchmark on 2026-09-18. Rounded so near-identical scores
+    # (punctuation, accents) still defer to TMDB's order.
+    plausible.sort(key=lambda r: -round(_title_similarity(title, r), 2))
     if year:
         exact = [r for r in plausible if r.release_year == year]
         close = [
