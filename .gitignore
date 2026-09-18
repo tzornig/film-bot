@@ -9,3 +9,5 @@ dist/
 data/*.sqlite3
 
 .DS_Store
+data/llm_cache.json
+data/llm_cache.tmp
