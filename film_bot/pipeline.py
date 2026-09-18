@@ -28,6 +28,7 @@ from film_bot.scrapers.cine_marquise import CineMarquiseScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.ims import ImsScraper
+from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
@@ -47,6 +48,7 @@ SCRAPERS: list[Scraper] = [
     BelasArtesScraper(),
     ImsScraper(),
     CineMarquiseScraper(),
+    SpcineScraper("ccsp", "Centro Cultural São Paulo", "Spcine CCSP"),
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
 ]
 
