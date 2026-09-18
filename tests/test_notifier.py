@@ -21,7 +21,14 @@ def with_fake_credentials(monkeypatch):
     )
 
 
-def test_send_screening_alert_raises_without_credentials():
+def test_send_screening_alert_raises_without_credentials(monkeypatch):
+    # Blank the credentials explicitly: on a machine whose .env holds real ones, this test used to
+    # send a real WhatsApp message to the placeholder number below instead of raising.
+    monkeypatch.setattr(
+        notifier_module,
+        "settings",
+        dataclasses.replace(notifier_module.settings, whatsapp_access_token="", whatsapp_phone_number_id=""),
+    )
     with pytest.raises(NotifierError):
         send_screening_alert("+5511999999999", "Cría cuervos", "Cinemateca Brasileira", "12/09", "https://example.org")
 
