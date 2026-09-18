@@ -46,6 +46,15 @@ def db_path(tmp_path):
     return path
 
 
+@pytest.fixture(autouse=True)
+def no_live_film_details(monkeypatch):
+    """Watchlist film details come from TMDB; tests that need them stub the fetch themselves."""
+    monkeypatch.setattr(
+        "film_bot.watchlist_match.fetch_film_details",
+        lambda tmdb_id, client=None: (_ for _ in ()).throw(TMDBError("no network in tests")),
+    )
+
+
 def _seed_subscriber(db_path, whatsapp_number="+5511999999999", display_name="Thomas", own_tmdb_ids=()):
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -308,3 +317,32 @@ def test_a_failed_watchlist_sync_falls_back_to_the_stored_copy(db_path, fake_res
     result = pipeline_module.run_pipeline(db_path=db_path)
 
     assert result.notifications_sent == 1
+
+
+def test_a_screening_search_cannot_place_is_matched_via_the_watchlist_films_tmdb_titles(db_path, monkeypatch):
+    """The live 2026-09-18 miss: CineSesc's "Um Cão Andaluz" didn't resolve by search, but it's
+    TMDB's own pt-BR title for Un Chien Andalou, which is on the subscriber's watchlist."""
+    import film_bot.watchlist_match as wm
+    from film_bot.tmdb import FilmDetails
+
+    _seed_subscriber(db_path, own_tmdb_ids=[626])
+    monkeypatch.setattr(pipeline_module, "resolve_best_match", lambda *a, **kw: None)
+    monkeypatch.setattr(wm.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        wm, "fetch_film_details",
+        lambda tmdb_id, client=None: FilmDetails(
+            titles={"um cao andaluz", "un chien andalou"}, year=1929, directors={"luis bunuel"}
+        ),
+    )
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening(title="Um Cão Andaluz")])])
+    sent = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent.append(a) or "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.matches_found == 1
+    assert len(sent) == 1
+    conn = sqlite3.connect(db_path)
+    film_id = conn.execute("SELECT film_id FROM screenings").fetchone()[0]
+    assert conn.execute("SELECT tmdb_id FROM films WHERE id = ?", (film_id,)).fetchone()[0] == 626
+    conn.close()

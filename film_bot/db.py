@@ -85,6 +85,29 @@ CREATE TABLE IF NOT EXISTS notifications_sent (
     sent_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (subscriber_id, screening_id)
 );
+
+-- What a watchlist film is called and who directed it, per TMDB, so a screening TMDB search
+-- couldn't place can still be matched against the (small, known) set of films people actually
+-- want to see - see watchlist_match.py. Both hold normalized text (tmdb.normalize_title):
+-- titles cover the pt-BR, original, English and BR/PT/US/GB alternative titles; directors cover
+-- every name TMDB has for the person ("Larisa Shepitko" as well as "Лариса Шепитько").
+CREATE TABLE IF NOT EXISTS film_titles (
+    film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    PRIMARY KEY (film_id, title)
+);
+
+CREATE TABLE IF NOT EXISTS film_directors (
+    film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    PRIMARY KEY (film_id, name)
+);
+
+-- Films whose titles/directors above have been fetched, so each is only fetched once ever.
+CREATE TABLE IF NOT EXISTS film_details_fetched (
+    film_id INTEGER PRIMARY KEY REFERENCES films(id) ON DELETE CASCADE,
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 

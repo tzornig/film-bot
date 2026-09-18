@@ -127,7 +127,8 @@ def search_movie(
             client.close()
 
 
-def _normalize_title(text: str) -> str:
+def normalize_title(text: str) -> str:
+    """Lowercase, accent-free, punctuation-free text for comparing titles and names."""
     text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
     text = re.sub(r"[^a-z0-9 ]", " ", text.lower())
@@ -147,11 +148,11 @@ def _title_similarity(query: str, result: TMDBResult) -> float:
     generally *is* the venue's listed title — while rejecting incidental word-sharing between
     otherwise unrelated films.
     """
-    query_n = _normalize_title(query)
+    query_n = normalize_title(query)
     query_tokens = set(query_n.split())
     best = 0.0
     for candidate_title in (result.title, result.original_title):
-        candidate_n = _normalize_title(candidate_title)
+        candidate_n = normalize_title(candidate_title)
         if not candidate_n:
             continue
         char_ratio = difflib.SequenceMatcher(None, query_n, candidate_n).ratio()
@@ -162,8 +163,54 @@ def _title_similarity(query: str, result: TMDBResult) -> float:
     return best
 
 
+@dataclass
+class FilmDetails:
+    """Everything a venue listing might call a film, and who directed it - all normalized."""
+
+    titles: set[str]
+    year: int | None
+    directors: set[str]
+
+
+# Alternative titles from these countries: what São Paulo venues print (Brazilian and Portuguese
+# release titles) or fall back to for foreign films (English). Every country's alternatives would
+# add vague or unrelated titles that make a wrong match likelier.
+_ALTERNATIVE_TITLE_COUNTRIES = {"BR", "PT", "US", "GB"}
+_TRANSLATION_LANGUAGES = {"pt", "en"}
+
+# person id -> every name TMDB has for them. Directors recur across films (and runs), so this
+# saves a request per repeat within one run.
+_person_names_cache: dict[int, set[str]] = {}
+
+
+def _person_names(person_id: int, client: httpx.Client) -> set[str]:
+    """A person's name plus their `also_known_as` spellings, normalized. TMDB credits give a
+    director's name in their own script - Larisa Shepitko is "Лариса Шепитько" - which never
+    equals the Latin spelling a venue prints; the aliases include it."""
+    if person_id not in _person_names_cache:
+        resp = _get_with_retries(
+            client, f"{TMDB_API_BASE}/person/{person_id}", {"api_key": settings.tmdb_api_key}
+        )
+        data = resp.json()
+        names = [data.get("name", ""), *(data.get("also_known_as") or [])]
+        _person_names_cache[person_id] = {normalize_title(n) for n in names if normalize_title(n)}
+    return _person_names_cache[person_id]
+
+
+def _director_names(crew: list[dict], client: httpx.Client) -> set[str]:
+    names: set[str] = set()
+    for member in crew:
+        if member.get("job") != "Director":
+            continue
+        names.add(normalize_title(member.get("name", "")))
+        if member.get("id") is not None:
+            names |= _person_names(member["id"], client)
+    names.discard("")
+    return names
+
+
 def fetch_directors(tmdb_id: int, client: httpx.Client | None = None) -> set[str]:
-    """A film's directors, as normalized names (see _normalize_title) for comparison."""
+    """A film's directors, under every name TMDB has for them, normalized for comparison."""
     if not settings.tmdb_api_key:
         raise TMDBError("TMDB_API_KEY is not set - see .env.example")
 
@@ -173,11 +220,48 @@ def fetch_directors(tmdb_id: int, client: httpx.Client | None = None) -> set[str
         resp = _get_with_retries(
             client, f"{TMDB_API_BASE}/movie/{tmdb_id}/credits", {"api_key": settings.tmdb_api_key}
         )
-        return {
-            _normalize_title(member.get("name", ""))
-            for member in resp.json().get("crew", [])
-            if member.get("job") == "Director"
-        }
+        return _director_names(resp.json().get("crew", []), client)
+    finally:
+        if owns_client:
+            client.close()
+
+
+def fetch_film_details(tmdb_id: int, client: httpx.Client | None = None) -> FilmDetails:
+    """A film's titles (pt-BR, original, English, and BR/PT/US/GB alternatives), release year and
+    directors, in one movie request plus one per director."""
+    if not settings.tmdb_api_key:
+        raise TMDBError("TMDB_API_KEY is not set - see .env.example")
+
+    owns_client = client is None
+    client = client or _make_client()
+    try:
+        resp = _get_with_retries(
+            client,
+            f"{TMDB_API_BASE}/movie/{tmdb_id}",
+            {
+                "api_key": settings.tmdb_api_key,
+                "language": "pt-BR",
+                "append_to_response": "alternative_titles,translations,credits",
+            },
+        )
+        data = resp.json()
+        titles = [data.get("title", ""), data.get("original_title", "")]
+        titles += [
+            t.get("title", "")
+            for t in (data.get("alternative_titles") or {}).get("titles", [])
+            if t.get("iso_3166_1") in _ALTERNATIVE_TITLE_COUNTRIES
+        ]
+        titles += [
+            (t.get("data") or {}).get("title", "")
+            for t in (data.get("translations") or {}).get("translations", [])
+            if t.get("iso_639_1") in _TRANSLATION_LANGUAGES
+        ]
+        year_str = (data.get("release_date") or "")[:4]
+        return FilmDetails(
+            titles={normalize_title(t) for t in titles if normalize_title(t)},
+            year=int(year_str) if year_str.isdigit() else None,
+            directors=_director_names((data.get("credits") or {}).get("crew", []), client),
+        )
     finally:
         if owns_client:
             client.close()
@@ -232,7 +316,7 @@ def _pick(
     if not director:
         return plausible[0] if plausible else None
 
-    wanted = {_normalize_title(name) for name in director.split(",") if name.strip()}
+    wanted = {normalize_title(name) for name in director.split(",") if name.strip()}
     for result in plausible:
         if wanted & fetch_directors(result.tmdb_id, client=client):
             return result

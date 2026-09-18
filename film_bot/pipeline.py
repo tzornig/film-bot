@@ -28,6 +28,7 @@ from film_bot.scrapers.ims import ImsScraper
 from film_bot.scrapers.ingresso import IngressoScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
+from film_bot.watchlist_match import ensure_film_details, load_watchlist_films, match_watchlist_film
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,34 @@ def _sync_all_watchlists(conn: sqlite3.Connection) -> None:
             sub["letterboxd_username"],
             newly_resolved,
         )
+    conn.commit()
+
+
+def _match_unresolved_against_watchlists(
+    conn: sqlite3.Connection, resolved_screenings: list[ResolvedScreening]
+) -> None:
+    """Second chance for screenings TMDB search couldn't place: is it one of the films on
+    someone's watchlist? See watchlist_match.py. Updates each match in place (and in the DB)."""
+    try:
+        ensure_film_details(conn)
+    except Exception:
+        # Details that did get fetched are committed; matching carries on with what's stored.
+        logger.exception("fetching watchlist film details failed")
+    films = load_watchlist_films(conn)
+
+    for screening in resolved_screenings:
+        if screening.tmdb_id is not None:
+            continue
+        raw = screening.raw_screening
+        film = match_watchlist_film(
+            films, [raw.raw_title, raw.original_title], year=raw.film_year, director=raw.director
+        )
+        if film is None:
+            continue
+        logger.info("matched %r to watchlist film %r via its TMDB titles", raw.raw_title, film.canonical_title)
+        conn.execute("UPDATE screenings SET film_id = ? WHERE id = ?", (film.film_id, screening.screening_id))
+        screening.tmdb_id = film.tmdb_id
+        screening.canonical_title = film.canonical_title
     conn.commit()
 
 
@@ -311,6 +340,7 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
                 conn.rollback()
 
         _sync_all_watchlists(conn)
+        _match_unresolved_against_watchlists(conn, resolved_screenings)
 
         match_subscribers = _load_match_subscribers(conn)
         already_notified = _already_notified(conn)

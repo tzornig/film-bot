@@ -302,3 +302,41 @@ def test_resolve_best_match_retries_without_the_year_when_the_filtered_search_fi
 
     assert match is not None
     assert match.tmdb_id == 1534205
+
+
+def test_fetch_film_details_collects_titles_and_every_spelling_of_the_director(with_fake_api_key):
+    # The Ascent: TMDB credits name the director in Cyrillic; her person record has the Latin
+    # spelling a venue prints. Without it the director check can never agree.
+    tmdb_module._person_names_cache.clear()
+    movie = {
+        "title": "A Ascensão",
+        "original_title": "Восхождение",
+        "release_date": "1977-04-02",
+        "alternative_titles": {"titles": [
+            {"iso_3166_1": "BR", "title": "Ascensão"},
+            {"iso_3166_1": "DE", "title": "Die Erhöhung"},  # not a country venues here use
+        ]},
+        "translations": {"translations": [
+            {"iso_639_1": "en", "data": {"title": "The Ascent"}},
+            {"iso_639_1": "fr", "data": {"title": "L'Ascension"}},
+        ]},
+        "credits": {"crew": [{"id": 86689, "name": "Лариса Шепитько", "job": "Director"},
+                             {"id": 1, "name": "Someone", "job": "Writer"}]},
+    }
+    person = {"name": "Лариса Шепитько", "also_known_as": ["Larisa Shepitko", "Larissa Schepitko"]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/movie/12345"):
+            return httpx.Response(200, content=json.dumps(movie))
+        if request.url.path.endswith("/person/86689"):
+            return httpx.Response(200, content=json.dumps(person))
+        raise AssertionError(f"unexpected request {request.url}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        details = tmdb_module.fetch_film_details(12345, client=client)
+
+    # normalize_title keeps only Latin letters/digits, so the Cyrillic original drops out - fine,
+    # since no São Paulo venue prints it - and German/French aren't collected at all.
+    assert details.titles == {"a ascensao", "ascensao", "the ascent"}
+    assert details.year == 1977
+    assert {"larisa shepitko", "larissa schepitko"} <= details.directors
