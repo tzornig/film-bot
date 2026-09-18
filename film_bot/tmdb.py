@@ -163,6 +163,30 @@ def _title_similarity(query: str, result: TMDBResult) -> float:
     return best
 
 
+# How alike two normalized director names must be to count as the same person: venues and TMDB
+# spell names differently ("Silvio Back" / "Sylvio Back" scores 0.91), while different people
+# rarely come this close.
+MIN_DIRECTOR_NAME_SIMILARITY = 0.85
+
+_DIRECTOR_SEPARATORS_RE = re.compile(r"[,;:()/]|\s+e\s+|\s+and\s+|\s+&\s+")
+
+
+def split_director_names(raw: str | None) -> set[str]:
+    """A venue's free-text director field -> normalized individual names. Handles co-directors
+    ("A, B", "A e B") and asides like Cinemateca's "Marcelo Motta (direção não-creditada: José
+    Mojica Marins)" - the aside's words become junk entries, which simply never match."""
+    return {normalize_title(part) for part in _DIRECTOR_SEPARATORS_RE.split(raw or "")} - {""}
+
+
+def directors_agree(wanted: set[str], known: set[str]) -> bool:
+    """Whether any venue-listed director is (nearly) the same name as any TMDB one."""
+    return any(
+        w == k or difflib.SequenceMatcher(None, w, k).ratio() >= MIN_DIRECTOR_NAME_SIMILARITY
+        for w in wanted
+        for k in known
+    )
+
+
 @dataclass
 class FilmDetails:
     """Everything a venue listing might call a film, and who directed it - all normalized."""
@@ -284,7 +308,7 @@ def resolve_best_match(
     Falls back to the top-ranked plausible result only when no year is given or nothing is close.
 
     When the venue names the director (comma-separated for co-directors), the pick must also
-    share one with TMDB's credits, or nothing is returned. A generic retrospective title with no
+    share one with TMDB's credits - or, failing any that do, have no director on TMDB at all. A generic retrospective title with no
     year ("A Despedida", "Você e Eu") otherwise resolves to whichever recent film shares it -
     found live in a Larisa Shepitko retrospective, where both matched the wrong decade.
 
@@ -316,8 +340,14 @@ def _pick(
     if not director:
         return plausible[0] if plausible else None
 
-    wanted = {normalize_title(name) for name in director.split(",") if name.strip()}
+    wanted = split_director_names(director)
+    uncredited: TMDBResult | None = None
     for result in plausible:
-        if wanted & fetch_directors(result.tmdb_id, client=client):
+        directors = fetch_directors(result.tmdb_id, client=client)
+        if directors_agree(wanted, directors):
             return result
-    return None
+        if not directors and uncredited is None:
+            # TMDB has no director on record (common for obscure Brazilian titles) - that's
+            # missing evidence, not a conflict. Only fall back to it if no candidate agrees.
+            uncredited = result
+    return uncredited

@@ -340,3 +340,34 @@ def test_fetch_film_details_collects_titles_and_every_spelling_of_the_director(w
     assert details.titles == {"a ascensao", "ascensao", "the ascent"}
     assert details.year == 1977
     assert {"larisa shepitko", "larissa schepitko"} <= details.directors
+
+
+def test_resolve_best_match_accepts_a_candidate_tmdb_has_no_director_for(with_fake_api_key):
+    # Missing credits (common for obscure Brazilian films) are missing evidence, not a conflict.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/search/movie"):
+            return httpx.Response(200, content=json.dumps(
+                {"results": [{"id": 5, "title": "Caiçara", "original_title": "Caiçara", "release_date": "1950-01-01"}]}
+            ))
+        return httpx.Response(200, content=json.dumps({"crew": []}))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        match = resolve_best_match("Caiçara", director="Adolfo Celi", client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 5
+
+
+def test_split_director_names_handles_co_directors_and_asides():
+    from film_bot.tmdb import split_director_names
+    assert split_director_names("Larisa Shepitko e Elem Klimov") == {"larisa shepitko", "elem klimov"}
+    assert {"marcelo motta", "jose mojica marins"} <= split_director_names(
+        "Marcelo Motta (direção não-creditada: José Mojica Marins)"
+    )
+    assert split_director_names(None) == set()
+
+
+def test_directors_agree_tolerates_spelling_variants_but_not_different_people():
+    from film_bot.tmdb import directors_agree
+    assert directors_agree({"silvio back"}, {"sylvio back"})
+    assert not directors_agree({"marcelo caetano"}, {"marcelo gomes"})

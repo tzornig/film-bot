@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from film_bot.tmdb import TMDBError, fetch_film_details, normalize_title
+from film_bot.tmdb import TMDBError, directors_agree, fetch_film_details, normalize_title, split_director_names
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ def match_watchlist_film(
     queries = [q for q in (normalize_title(t) for t in titles if t) if q]
     if not queries:
         return None
-    wanted_directors = {normalize_title(n) for n in (director or "").split(",")} - {""}
+    wanted_directors = split_director_names(director)
 
     scored: list[tuple[float, WatchlistFilm]] = []
     for film in films:
@@ -148,7 +148,7 @@ def match_watchlist_film(
             continue
         year_agrees = year is not None and film.year is not None and abs(year - film.year) <= 1
         year_conflicts = year is not None and film.year is not None and abs(year - film.year) > 1
-        director_agrees = bool(wanted_directors & film.directors)
+        director_agrees = directors_agree(wanted_directors, film.directors)
         director_conflicts = bool(wanted_directors) and bool(film.directors) and not director_agrees
         if year_conflicts or director_conflicts:
             continue

@@ -81,7 +81,10 @@ def test_fetch_technical_sheet_extracts_year_and_original_title():
         return httpx.Response(200, text=detail_html)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        fields = cinemateca_module._fetch_technical_sheet(client, "https://cinemateca.org.br/exibicao/a-mae/")
+        sheets = cinemateca_module._fetch_technical_sheets(client, "https://cinemateca.org.br/exibicao/a-mae/")
+
+    assert len(sheets) == 1
+    fields = sheets[0]
 
     assert fields["ano"] == "1926"
     assert fields["título original"] == "Mat"
@@ -117,3 +120,81 @@ def test_fetch_screenings_enriches_with_the_technical_sheet(monkeypatch):
     assert screenings[0].raw_title == "A MÃE"
     assert screenings[0].original_title == "Mat"
     assert screenings[0].film_year == 1926
+
+
+def _sheet(year: str, director: str) -> str:
+    return (
+        '<div class="movie-block"><div class="film-description-column">'
+        f'<div><div class="font-medium">Ano</div>{year}</div>'
+        f'<div><div class="font-medium">Direção</div>{director}</div>'
+        "</div></div>"
+    )
+
+
+def test_split_titles_splits_a_double_bill_on_the_lowercase_joiner_only():
+    split = cinemateca_module._split_titles
+    assert split("SESSÃO DUPLA | VÓ, A SENHORA É LÉSBICA? e CORPO ELÉTRICO") == ["VÓ, A SENHORA É LÉSBICA?", "CORPO ELÉTRICO"]
+    # The capital "E" inside a title is part of it.
+    assert split("SESSÃO DUPLA | PETT E POTT: UM CONTO DE FADAS DOS SUBÚRBIOS e ALICE NA SUÍÇA") == [
+        "PETT E POTT: UM CONTO DE FADAS DOS SUBÚRBIOS", "ALICE NA SUÍÇA",
+    ]
+    assert split("BRANCO SAI, PRETO FICA") == ["BRANCO SAI, PRETO FICA"]
+
+
+def test_a_double_bill_becomes_two_screenings_each_with_its_own_tech_sheet(monkeypatch):
+    events_page = {
+        "total_pages": 1,
+        "events": [{
+            "title": "SESSÃO DUPLA | VÓ, A SENHORA É LÉSBICA? e CORPO ELÉTRICO",
+            "start_date": "2026-09-24 19:00:00",
+            "url": "https://cinemateca.org.br/exibicao/sessao-dupla-vo-a-senhora-e-lesbica-e-corpo-eletrico/",
+            "categories": [{"name": "Sessão"}],
+        }],
+    }
+    detail_html = "<html>" + _sheet("2018", "Larissa Lima, Bruna Fonseca") + _sheet("2017", "Marcelo Caetano") + "</html>"
+    monkeypatch.setattr(cinemateca_module.time, "sleep", lambda _: None)
+    detail_requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(EVENTS_API_URL):
+            return httpx.Response(200, content=json.dumps(events_page))
+        detail_requests.append(str(request.url))
+        return httpx.Response(200, text=detail_html)
+
+    monkeypatch.setattr(cinemateca_module, "make_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+
+    by_title = {s.raw_title: s for s in CinematecaScraper().fetch_screenings()}
+
+    assert by_title["VÓ, A SENHORA É LÉSBICA?"].film_year == 2018
+    assert by_title["VÓ, A SENHORA É LÉSBICA?"].director == "Larissa Lima, Bruna Fonseca"
+    assert by_title["CORPO ELÉTRICO"].film_year == 2017
+    assert by_title["CORPO ELÉTRICO"].director == "Marcelo Caetano"
+    assert by_title["CORPO ELÉTRICO"].showtimes == by_title["VÓ, A SENHORA É LÉSBICA?"].showtimes
+    assert len(detail_requests) == 1  # the shared page is fetched once
+
+
+def test_a_double_bill_with_a_mismatched_number_of_sheets_gets_no_enrichment(monkeypatch):
+    """Which sheet belongs to which film is only known by position - if the counts differ, a
+    guessed year could be the other film's, which is worse than none."""
+    events_page = {
+        "total_pages": 1,
+        "events": [{
+            "title": "SESSÃO DUPLA | SANTUÁRIO e CAIÇARA",
+            "start_date": "2026-09-25 19:00:00",
+            "url": "https://cinemateca.org.br/exibicao/sessao-dupla-santuario-e-caicara/",
+            "categories": [{"name": "Sessão"}],
+        }],
+    }
+    monkeypatch.setattr(cinemateca_module.time, "sleep", lambda _: None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(EVENTS_API_URL):
+            return httpx.Response(200, content=json.dumps(events_page))
+        return httpx.Response(200, text="<html>" + _sheet("1951", "Lima Barreto") + "</html>")
+
+    monkeypatch.setattr(cinemateca_module, "make_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+
+    screenings = CinematecaScraper().fetch_screenings()
+
+    assert {s.raw_title for s in screenings} == {"SANTUÁRIO", "CAIÇARA"}
+    assert all(s.film_year is None and s.director is None for s in screenings)
