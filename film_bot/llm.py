@@ -1,9 +1,9 @@
 """Structured extraction from free text with an LLM (Gemini, via its REST API).
 
-Used only where a venue publishes its programme as prose with no structure to parse - e.g. Belas
-Artes' special events. Everything structured stays in plain code. Callers must treat the output as
-unverified: the model only proposes, and the caller checks each extracted value against the
-source text before using it (see scrapers/belas_artes.py).
+Used where text has no structure code could rely on: Belas Artes' special-events pages, and every
+listing's title, which venues wrap in series and event names (see listing_cleaner.py). Callers
+must treat the output as unverified: the model only proposes, and the caller checks each extracted
+value against the source text before using it.
 
 Only public listings text is ever sent - never subscriber data - so Gemini's free tier (whose
 inputs may be used to improve Google's products) is acceptable here.

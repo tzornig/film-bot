@@ -47,6 +47,12 @@ def db_path(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def no_live_listing_cleaner(monkeypatch):
+    """The cleaner calls Gemini; by default every listing passes through as printed."""
+    monkeypatch.setattr(pipeline_module.listing_cleaner, "clean", lambda raw: [raw])
+
+
+@pytest.fixture(autouse=True)
 def no_live_film_details(monkeypatch):
     """Watchlist film details come from TMDB; tests that need them stub the fetch themselves."""
     monkeypatch.setattr(
@@ -346,3 +352,59 @@ def test_a_screening_search_cannot_place_is_matched_via_the_watchlist_films_tmdb
     film_id = conn.execute("SELECT film_id FROM screenings").fetchone()[0]
     assert conn.execute("SELECT tmdb_id FROM films WHERE id = ?", (film_id,)).fetchone()[0] == 626
     conn.close()
+
+
+def test_the_cleaned_title_is_searched_while_the_screening_keeps_its_printed_title(db_path, monkeypatch):
+    import dataclasses
+
+    _seed_subscriber(db_path, own_tmdb_ids=[94196])
+    monkeypatch.setattr(
+        pipeline_module.listing_cleaner, "clean", lambda raw: [dataclasses.replace(raw, search_title="Zarafa")]
+    )
+    searched = []
+
+    def resolve(title, year=None, director=None, client=None):
+        searched.append(title)
+        return TMDBResult(tmdb_id=94196, title="Zarafa", original_title="Zarafa", release_year=2012)
+
+    monkeypatch.setattr(pipeline_module, "resolve_best_match", resolve)
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening(title="Cineclubinho: Zarafa")])])
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert searched == ["Zarafa"]
+    assert result.notifications_sent == 1
+    conn = sqlite3.connect(db_path)
+    # The row (and so the "already notified" record) is still keyed by the listing as printed.
+    assert conn.execute("SELECT raw_title FROM screenings").fetchone()[0] == "Cineclubinho: Zarafa"
+    conn.close()
+
+
+def test_the_original_title_hint_is_only_tried_after_everything_else_fails(db_path, monkeypatch):
+    import dataclasses
+
+    _seed_subscriber(db_path, own_tmdb_ids=[93669])
+    monkeypatch.setattr(
+        pipeline_module.listing_cleaner,
+        "clean",
+        lambda raw: [dataclasses.replace(raw, search_title=raw.raw_title, original_title_hint="Les Rendez-vous d'Anna")],
+    )
+    searched = []
+
+    def resolve(title, year=None, director=None, client=None):
+        searched.append(title)
+        if title == "Les Rendez-vous d'Anna":
+            return TMDBResult(tmdb_id=93669, title=title, original_title=title, release_year=1978)
+        return None
+
+    monkeypatch.setattr(pipeline_module, "resolve_best_match", resolve)
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening(title="Os Encontros de Anna")])])
+    sent = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent.append(a) or "wamid.1")
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert searched == ["Os Encontros de Anna", "Les Rendez-vous d'Anna"]
+    assert result.matches_found == 1
+    assert len(sent) == 1

@@ -98,6 +98,7 @@ def _to_raw_screenings(activity: dict) -> list[RawScreening]:
             detail_url=detail_url,
             run_start_date=start.date(),
             run_end_date=end.date(),
+            context=activity.get("complemento") or None,
         )
         for title in _split_titles(activity["titulo"])
     ]

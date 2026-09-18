@@ -32,6 +32,17 @@ class RawScreening:
     # earliest listed date advances every day, so keying on it would look like a new run (and
     # re-notify) daily. See ingresso.py.
     run_id: str | None = None
+    # Text the venue prints next to the title, e.g. Sesc's "Dir. Érico Rassi, Brasil, 2024" - the
+    # listing cleaner reads a printed year/director from it.
+    context: str | None = None
+    # Set by listing_cleaner.py: the title with series/event wrappers removed ("Cineclubinho:
+    # Zarafa" -> "Zarafa"), used to search TMDB. raw_title stays as printed, since it keys the
+    # screening's row - and so which subscribers were already notified about it.
+    search_title: str | None = None
+    # The LLM's guess at the original title, unverified: only ever a last-resort TMDB query, never
+    # trusted ahead of the listing's own title (an LLM swaps in an older film by the same director
+    # for recent ones - "O Convite" came back as "Don't Worry Darling" in testing).
+    original_title_hint: str | None = None
 
     def dedup_key(self) -> str:
         """Stable key identifying this run, so re-scraping it updates in place, not duplicates."""

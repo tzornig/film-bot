@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 
+from film_bot import listing_cleaner
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
@@ -101,10 +102,12 @@ def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> list[Reso
         logger.warning("scraper %s returned zero screenings", scraper.slug)
         return []
 
+    raw_screenings = [cleaned for raw in raw_screenings for cleaned in listing_cleaner.clean(raw)]
+
     venue_id = _upsert_venue(conn, scraper.slug, scraper.name)
     resolved: list[ResolvedScreening] = []
     for raw in raw_screenings:
-        query_title = raw.original_title or raw.raw_title
+        query_title = raw.original_title or raw.search_title or raw.raw_title
         try:
             result = resolve_best_match(query_title, year=raw.film_year, director=raw.director)
         except TMDBError as exc:
@@ -177,7 +180,7 @@ def _match_unresolved_against_watchlists(
             continue
         raw = screening.raw_screening
         film = match_watchlist_film(
-            films, [raw.raw_title, raw.original_title], year=raw.film_year, director=raw.director
+            films, [raw.raw_title, raw.search_title, raw.original_title], year=raw.film_year, director=raw.director
         )
         if film is None:
             continue
@@ -185,6 +188,33 @@ def _match_unresolved_against_watchlists(
         conn.execute("UPDATE screenings SET film_id = ? WHERE id = ?", (film.film_id, screening.screening_id))
         screening.tmdb_id = film.tmdb_id
         screening.canonical_title = film.canonical_title
+    conn.commit()
+
+
+def _resolve_by_original_title_hints(conn: sqlite3.Connection, resolved_screenings: list[ResolvedScreening]) -> None:
+    """Last chance for a screening nothing else could place: search TMDB for the original title the
+    listing cleaner's LLM suggested. Deliberately last - that title comes from the model's own
+    knowledge, not the listing, and TMDB (with its title/year/director checks) still decides.
+    Found 8 more films, none wrong, in the 2026-09-18 benchmark (e.g. "Os Encontros de Anna" ->
+    "Les Rendez-vous d'Anna")."""
+    for screening in resolved_screenings:
+        raw = screening.raw_screening
+        if screening.tmdb_id is not None or not raw.original_title_hint:
+            continue
+        try:
+            result = resolve_best_match(raw.original_title_hint, year=raw.film_year, director=raw.director)
+        except TMDBError as exc:
+            logger.warning("TMDB lookup failed for hint %r: %s", raw.original_title_hint, exc)
+            continue
+        if result is None:
+            continue
+        logger.info("matched %r via its original-title hint %r", raw.raw_title, raw.original_title_hint)
+        film_id = _upsert_film(conn, result.tmdb_id, result.title, result.release_year)
+        conn.execute("UPDATE screenings SET film_id = ? WHERE id = ?", (film_id, screening.screening_id))
+        screening.tmdb_id = result.tmdb_id
+        screening.canonical_title = conn.execute(
+            "SELECT canonical_title FROM films WHERE id = ?", (film_id,)
+        ).fetchone()["canonical_title"]
     conn.commit()
 
 
@@ -341,6 +371,7 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
 
         _sync_all_watchlists(conn)
         _match_unresolved_against_watchlists(conn, resolved_screenings)
+        _resolve_by_original_title_hints(conn, resolved_screenings)
 
         match_subscribers = _load_match_subscribers(conn)
         already_notified = _already_notified(conn)
