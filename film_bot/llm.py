@@ -137,9 +137,11 @@ def extract_json(instructions: str, text: str, schema: dict, client: httpx.Clien
                     if not _is_retryable(exc):
                         logger.warning("%s failed, not retrying: %s", model, exc)
                         break
-                    logger.warning(
-                        "%s unavailable (attempt %d/%d): %s", model, attempt, ATTEMPTS_PER_MODEL, type(exc).__name__
+                    # The status tells a rate limit (429) from overload (503) - they need different fixes.
+                    reason = (
+                        f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
                     )
+                    logger.warning("%s unavailable (attempt %d/%d): %s", model, attempt, ATTEMPTS_PER_MODEL, reason)
                     if attempt < ATTEMPTS_PER_MODEL:
                         time.sleep(RETRY_BACKOFF_SECONDS * attempt)
                     else:
