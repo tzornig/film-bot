@@ -25,9 +25,18 @@ class RawScreening:
     # more reliable than the bare (often generic) local-language title alone. See cinemateca.py.
     original_title: str | None = None
     film_year: int | None = None
+    # Comma-separated when co-directed. Lets TMDB resolution reject a same-titled film by someone
+    # else, which a bare title (and no year) can't - see tmdb.resolve_best_match.
+    director: str | None = None
+    # A venue-side id for the run, for sources that only list upcoming showtimes: there the
+    # earliest listed date advances every day, so keying on it would look like a new run (and
+    # re-notify) daily. See ingresso.py.
+    run_id: str | None = None
 
     def dedup_key(self) -> str:
         """Stable key identifying this run, so re-scraping it updates in place, not duplicates."""
+        if self.run_id:
+            return f"{self.venue_slug}:{self.raw_title.strip().lower()}:id={self.run_id}"
         start = self.run_start_date or (self.showtimes[0].date() if self.showtimes else None)
         return f"{self.venue_slug}:{self.raw_title.strip().lower()}:{start}"
 

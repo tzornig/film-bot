@@ -96,7 +96,7 @@ def no_op_sync(monkeypatch):
 
 @pytest.fixture
 def fake_resolve(monkeypatch):
-    def resolve(title, year=None, client=None):
+    def resolve(title, year=None, director=None, client=None):
         return TMDBResult(tmdb_id=331482, title=title, original_title=title, release_year=2026)
 
     monkeypatch.setattr(pipeline_module, "resolve_best_match", resolve)
@@ -257,7 +257,7 @@ def test_a_tmdb_timeout_on_one_title_still_notifies_about_the_others(db_path, mo
     ]
     monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper(screenings)])
 
-    def flaky_resolve(title, year=None, client=None):
+    def flaky_resolve(title, year=None, director=None, client=None):
         if title == "Timeout Film":
             raise TMDBError("TMDB request failed (ReadTimeout): The read operation timed out")
         return TMDBResult(tmdb_id=331482, title=title, original_title=title, release_year=2026)

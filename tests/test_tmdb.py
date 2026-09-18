@@ -246,3 +246,43 @@ def test_a_server_error_is_retried(with_fake_api_key, monkeypatch):
             search_movie("Adoráveis Mulheres", client=client)
 
     assert calls["n"] == tmdb_module.TMDB_MAX_ATTEMPTS
+
+
+# Reproduces the live Larisa Shepitko retrospective at IMS: a generic title with no year resolved
+# to a same-titled film from a different decade. The venue's director must rule that out.
+DESPEDIDA_SEARCH = {
+    "results": [
+        {"id": 286052, "title": "A Despedida", "original_title": "A Despedida", "release_date": "2014-01-01"},
+        {"id": 139169, "title": "A Despedida", "original_title": "Прощание", "release_date": "1983-01-01"},
+    ]
+}
+DIRECTORS = {286052: "Marcelo Galvão", 139169: "Elem Klimov"}
+
+
+def _despedida_handler(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/search/movie"):
+        return httpx.Response(200, content=json.dumps(DESPEDIDA_SEARCH))
+    tmdb_id = int(request.url.path.split("/")[-2])
+    crew = [{"name": DIRECTORS[tmdb_id], "job": "Director"}, {"name": "Someone Else", "job": "Writer"}]
+    return httpx.Response(200, content=json.dumps({"crew": crew}))
+
+
+def test_resolve_best_match_skips_a_same_titled_film_by_another_director(with_fake_api_key):
+    with httpx.Client(transport=httpx.MockTransport(_despedida_handler)) as client:
+        match = resolve_best_match("A Despedida", director="Elem Klimov", client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 139169
+
+
+def test_resolve_best_match_accepts_any_one_of_several_listed_directors(with_fake_api_key):
+    with httpx.Client(transport=httpx.MockTransport(_despedida_handler)) as client:
+        match = resolve_best_match("A Despedida", director="Larisa Shepitko, Elem Klimov", client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 139169
+
+
+def test_resolve_best_match_returns_none_when_no_candidate_has_the_director(with_fake_api_key):
+    with httpx.Client(transport=httpx.MockTransport(_despedida_handler)) as client:
+        assert resolve_best_match("A Despedida", director="Larisa Shepitko", client=client) is None

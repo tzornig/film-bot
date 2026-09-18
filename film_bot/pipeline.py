@@ -24,13 +24,19 @@ from film_bot.notifier import NotifierError, send_followed_screening_alert, send
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper
+from film_bot.scrapers.ingresso import IngressoScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
 
 logger = logging.getLogger(__name__)
 
 # Add each new venue scraper here as it's built (see README's venue table for what's left).
-SCRAPERS: list[Scraper] = [CinematecaScraper(), CineSescScraper()]
+SCRAPERS: list[Scraper] = [
+    CinematecaScraper(),
+    CineSescScraper(),
+    IngressoScraper("belas-artes", "Cine Belas Artes", theater_id="1566"),
+    IngressoScraper("ims-paulista", "IMS Paulista", theater_id="1476"),
+]
 
 
 @dataclass
@@ -98,7 +104,7 @@ def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> list[Reso
     for raw in raw_screenings:
         query_title = raw.original_title or raw.raw_title
         try:
-            result = resolve_best_match(query_title, year=raw.film_year)
+            result = resolve_best_match(query_title, year=raw.film_year, director=raw.director)
         except TMDBError as exc:
             logger.warning("TMDB lookup failed for %r: %s", query_title, exc)
             result = None

@@ -21,9 +21,9 @@ wired up to a recurring schedule (cron/systemd timer) on a real server.
 | Cinemateca Brasileira | ✅ Built and live-verified |
 | CineSesc | ✅ Built and live-verified (no year-based disambiguation yet - see below) |
 | Other Sesc units (Pinheiros, Pompeia, etc.) | Not started |
-| Cine Belas Artes (REAG) | Not started |
+| Cine Belas Artes (REAG) | ✅ Built and live-verified, via Ingresso.com's API (film_bot/scrapers/ingresso.py) |
 | CCBB-SP | Not started |
-| IMS-SP | Not started |
+| IMS-SP | ✅ Built and live-verified, via Ingresso.com's API (film_bot/scrapers/ingresso.py) |
 | CinUSP | Not started |
 | Cine Marquise | Not started |
 | CineSala | Not started |

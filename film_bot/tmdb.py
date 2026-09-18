@@ -162,8 +162,32 @@ def _title_similarity(query: str, result: TMDBResult) -> float:
     return best
 
 
+def fetch_directors(tmdb_id: int, client: httpx.Client | None = None) -> set[str]:
+    """A film's directors, as normalized names (see _normalize_title) for comparison."""
+    if not settings.tmdb_api_key:
+        raise TMDBError("TMDB_API_KEY is not set - see .env.example")
+
+    owns_client = client is None
+    client = client or _make_client()
+    try:
+        resp = _get_with_retries(
+            client, f"{TMDB_API_BASE}/movie/{tmdb_id}/credits", {"api_key": settings.tmdb_api_key}
+        )
+        return {
+            _normalize_title(member.get("name", ""))
+            for member in resp.json().get("crew", [])
+            if member.get("job") == "Director"
+        }
+    finally:
+        if owns_client:
+            client.close()
+
+
 def resolve_best_match(
-    title: str, year: int | None = None, client: httpx.Client | None = None
+    title: str,
+    year: int | None = None,
+    director: str | None = None,
+    client: httpx.Client | None = None,
 ) -> TMDBResult | None:
     """Pick the most likely match for a cinema listing, or None if nothing is trustworthy.
 
@@ -174,16 +198,26 @@ def resolve_best_match(
     then a release year within one year of it — TMDB's `release_date` reflects a film's
     *original* release, which for Brazilian theatrical/festival dates often lags by up to a year.
     Falls back to the top-ranked plausible result only when no year is given or nothing is close.
+
+    When the venue names the director (comma-separated for co-directors), the pick must also
+    share one with TMDB's credits, or nothing is returned. A generic retrospective title with no
+    year ("A Despedida", "Você e Eu") otherwise resolves to whichever recent film shares it -
+    found live in a Larisa Shepitko retrospective, where both matched the wrong decade.
     """
     results = search_movie(title, year=year, client=client)
     plausible = [r for r in results if _title_similarity(title, r) >= MIN_TITLE_SIMILARITY]
-    if not plausible:
-        return None
     if year:
-        for result in plausible:
-            if result.release_year == year:
-                return result
-        for result in plausible:
-            if result.release_year is not None and abs(result.release_year - year) <= 1:
-                return result
-    return plausible[0]
+        exact = [r for r in plausible if r.release_year == year]
+        close = [
+            r for r in plausible
+            if r.release_year is not None and r.release_year != year and abs(r.release_year - year) <= 1
+        ]
+        plausible = exact + close + [r for r in plausible if r not in exact and r not in close]
+    if not director:
+        return plausible[0] if plausible else None
+
+    wanted = {_normalize_title(name) for name in director.split(",") if name.strip()}
+    for result in plausible:
+        if wanted & fetch_directors(result.tmdb_id, client=client):
+            return result
+    return None
