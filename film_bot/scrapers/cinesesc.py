@@ -1,10 +1,15 @@
-"""Scraper for CineSesc, Sesc São Paulo's cinema.
+"""Scraper for CineSesc, Sesc São Paulo's cinema - and for the film sessions of other Sesc units.
 
 Sesc runs every unit's programming (cinemas, theaters, courses, exhibitions...) through one
 custom WordPress "atividades" (activities) API, filterable by unit id. CineSesc's own unit id
 (52) comes from `data-unit-id="52"` on https://www.sescsp.org.br/unidades/cinesesc/. Verified
 against the live API in September 2026:
 https://www.sescsp.org.br/wp-json/wp/v1/atividades/filter
+
+Other units (Consolação, Pompeia...) screen films too, occasionally, through the same API: each is
+its own venue here, a SescScraper with that unit's id (see pipeline.SCRAPERS). Checked 2026-09-18:
+each unit page loads its programme from this same endpoint, and for Consolação, Pompeia, Avenida
+Paulista and 24 de Maio our query returned every film the page showed.
 """
 
 from __future__ import annotations
@@ -83,7 +88,7 @@ def _split_titles(raw_title: str) -> list[str]:
     return [_LIVE_SCORE_SUFFIX_RE.sub("", title).strip()]
 
 
-def _to_raw_screenings(activity: dict) -> list[RawScreening]:
+def _to_raw_screenings(activity: dict, venue_slug: str = SLUG) -> list[RawScreening]:
     # Unlike Cinemateca's calendar, this API only exposes a run's first/last session dates, not
     # every individual showtime in between - approximated here with just the opening session.
     # Good enough for matching/notification, just incomplete if displaying all showtimes.
@@ -92,7 +97,7 @@ def _to_raw_screenings(activity: dict) -> list[RawScreening]:
     detail_url = SITE_BASE + activity["link"]
     return [
         RawScreening(
-            venue_slug=SLUG,
+            venue_slug=venue_slug,
             raw_title=title,
             showtimes=[start],
             detail_url=detail_url,
@@ -111,14 +116,14 @@ def _fetch_year(client: httpx.Client, detail_url: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def _fetch_activities(client: httpx.Client) -> list[dict]:
+def _fetch_activities(client: httpx.Client, unit_id: str = UNIT_ID) -> list[dict]:
     activities: list[dict] = []
     page = 1
     while True:
         resp = client.get(
             ACTIVITIES_API_URL,
             params={
-                "local": UNIT_ID,
+                "local": unit_id,
                 "data_inicial": date.today().strftime("%d-%m-%Y"),
                 "ppp": PAGE_SIZE,
                 "page": page,
@@ -134,18 +139,25 @@ def _fetch_activities(client: httpx.Client) -> list[dict]:
     return activities
 
 
-class CineSescScraper:
+class SescScraper:
+    """One Sesc unit's film sessions. Defaults to CineSesc; the unit id is the `data-unit-id` on
+    the unit's page (https://www.sescsp.org.br/unidades/<unit>/)."""
+
     slug = SLUG
     name = NAME
+    unit_id = UNIT_ID
+
+    def __init__(self, slug: str = SLUG, name: str = NAME, unit_id: str = UNIT_ID):
+        self.slug, self.name, self.unit_id = slug, name, unit_id
 
     def fetch_screenings(self) -> list[RawScreening]:
         with make_client() as client:
-            activities = _fetch_activities(client)
+            activities = _fetch_activities(client, self.unit_id)
             screenings = [
                 screening
                 for activity in activities
                 if _is_film(activity) and activity.get("dataPrimeiraSessao") and activity.get("dataUltimaSessao")
-                for screening in _to_raw_screenings(activity)
+                for screening in _to_raw_screenings(activity, self.slug)
             ]
             # A split double-feature shares one detail_url between its two halves - cache by URL
             # so that page isn't fetched twice for the same activity.
@@ -161,3 +173,6 @@ class CineSescScraper:
                     time.sleep(REQUEST_DELAY_SECONDS)
                 screening.film_year = year_by_url[screening.detail_url]
         return screenings
+
+
+CineSescScraper = SescScraper  # CineSesc is the default unit

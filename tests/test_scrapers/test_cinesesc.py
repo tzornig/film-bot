@@ -166,3 +166,26 @@ def test_fetch_screenings_enriches_with_the_year_from_the_detail_page(monkeypatc
     assert len(screenings) == 1
     assert screenings[0].raw_title == "Uma Mulher Sob Influência"
     assert screenings[0].film_year == 1974
+
+
+def test_another_sesc_unit_queries_its_own_unit_and_is_its_own_venue(monkeypatch):
+    from film_bot.scrapers.cinesesc import SescScraper
+
+    payload = _read_json("cinesesc_activities.json")
+    monkeypatch.setattr(cinesesc_module.time, "sleep", lambda _: None)
+    queried_units = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(ACTIVITIES_API_URL):
+            queried_units.append(request.url.params["local"])
+            return httpx.Response(200, content=json.dumps(payload))
+        return httpx.Response(200, text="<html></html>")
+
+    monkeypatch.setattr(cinesesc_module, "make_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handler)))
+
+    scraper = SescScraper("sesc-consolacao", "Sesc Consolação", "53")
+    screenings = scraper.fetch_screenings()
+
+    assert queried_units == ["53"]
+    assert screenings and {s.venue_slug for s in screenings} == {"sesc-consolacao"}
+    assert (scraper.slug, scraper.name) == ("sesc-consolacao", "Sesc Consolação")

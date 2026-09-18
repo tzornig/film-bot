@@ -25,7 +25,7 @@ from film_bot.notifier import NotifierError, send_followed_screening_alert, send
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
-from film_bot.scrapers.cinesesc import CineSescScraper
+from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.ims import ImsScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
@@ -37,6 +37,11 @@ logger = logging.getLogger(__name__)
 SCRAPERS: list[Scraper] = [
     CinematecaScraper(),
     CineSescScraper(),
+    # Other Sesc units that screen films now and then, chosen by Thomas on 2026-09-18.
+    SescScraper("sesc-consolacao", "Sesc Consolação", "53"),
+    SescScraper("sesc-pompeia", "Sesc Pompeia", "61"),
+    SescScraper("sesc-avenida-paulista", "Sesc Avenida Paulista", "43"),
+    SescScraper("sesc-24-de-maio", "Sesc 24 de Maio", "2"),
     BelasArtesScraper(),
     ImsScraper(),
 ]
