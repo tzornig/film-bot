@@ -25,6 +25,8 @@ class Settings:
     db_path: Path
     gemini_api_key: str
     # Tried in order: the first is preferred, the rest are fallbacks for when it's overloaded.
+    # Flash-Lite leads: Flash's free tier allows only 20 requests (429 RESOURCE_EXHAUSTED, seen
+    # 2026-09-18), and Flash-Lite did both of our LLM jobs correctly in testing.
     gemini_models: tuple[str, ...]
 
     @classmethod
@@ -40,7 +42,7 @@ class Settings:
             gemini_api_key=os.environ.get("GEMINI_API_KEY", ""),
             gemini_models=tuple(
                 m.strip()
-                for m in os.environ.get("GEMINI_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite").split(",")
+                for m in os.environ.get("GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-3.8-flash").split(",")
                 if m.strip()
             ),
         )

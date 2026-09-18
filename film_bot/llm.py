@@ -33,6 +33,13 @@ ATTEMPTS_PER_MODEL = 2
 RETRY_BACKOFF_SECONDS = 5.0
 REQUEST_TIMEOUT_SECONDS = 60.0
 
+# The free tier caps requests per minute, and a first run meets every listing at once (~190 of them
+# on 2026-09-18): back to back, the first dozen or so calls succeed and the rest get 429s, which
+# then retire each model for the run. Spaced this far apart, 187 calls in a row all succeeded.
+# Cached answers skip the wait, so an ordinary day only pays it for its few new listings.
+MIN_SECONDS_BETWEEN_REQUESTS = 6.0
+_last_request_at: float | None = None
+
 # Models that exhausted their retries on busy/timeout errors earlier in this process. A run reads
 # several pages in a row; an overloaded model stays overloaded for minutes, so retrying it on every
 # page (as a first version did, live) turns one busy model into a half-hour run.
@@ -69,7 +76,17 @@ def _is_retryable(exc: httpx.HTTPError) -> bool:
     return isinstance(exc, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError))
 
 
+def _wait_for_rate_limit() -> None:
+    global _last_request_at
+    if _last_request_at is not None:
+        wait = MIN_SECONDS_BETWEEN_REQUESTS - (time.monotonic() - _last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+    _last_request_at = time.monotonic()
+
+
 def _generate(client: httpx.Client, model: str, instructions: str, text: str, schema: dict) -> dict:
+    _wait_for_rate_limit()
     resp = client.post(
         f"{GEMINI_API_BASE}/{model}:generateContent",
         headers={"x-goog-api-key": settings.gemini_api_key},  # a header, so it never lands in logged URLs

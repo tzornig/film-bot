@@ -202,3 +202,28 @@ def test_llm_falls_back_to_the_next_model_and_stops_retrying_a_busy_one(monkeypa
         llm.extract_json("instr", "page two", {"type": "OBJECT"}, client=client)
 
     assert calls == ["busy", "busy", "ok", "ok"]  # page two goes straight to the fallback
+
+
+def test_llm_spaces_out_real_requests_but_not_cached_answers(monkeypatch, tmp_path):
+    import dataclasses
+
+    import film_bot.llm as llm
+
+    monkeypatch.setattr(llm, "settings", dataclasses.replace(
+        llm.settings, gemini_api_key="k", gemini_models=("m",), db_path=tmp_path / "db.sqlite3"
+    ))
+    monkeypatch.setattr(llm, "_last_request_at", None)
+    waits = []
+    monkeypatch.setattr(llm.time, "sleep", waits.append)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = {"candidates": [{"content": {"parts": [{"text": json.dumps({"screenings": []})}]}}]}
+        return httpx.Response(200, content=json.dumps(body))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        llm.extract_json("instr", "page one", {"type": "OBJECT"}, client=client)
+        llm.extract_json("instr", "page one", {"type": "OBJECT"}, client=client)  # cached
+        llm.extract_json("instr", "page two", {"type": "OBJECT"}, client=client)
+
+    assert len(waits) == 1  # only before the second *real* request
+    assert 0 < waits[0] <= llm.MIN_SECONDS_BETWEEN_REQUESTS
