@@ -286,3 +286,19 @@ def test_resolve_best_match_accepts_any_one_of_several_listed_directors(with_fak
 def test_resolve_best_match_returns_none_when_no_candidate_has_the_director(with_fake_api_key):
     with httpx.Client(transport=httpx.MockTransport(_despedida_handler)) as client:
         assert resolve_best_match("A Despedida", director="Larisa Shepitko", client=client) is None
+
+
+def test_resolve_best_match_retries_without_the_year_when_the_filtered_search_finds_nothing(with_fake_api_key):
+    # IMS lists Papaya as 2025; TMDB has it as 2026, and its search treats `year` as a hard filter.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "year" in request.url.params:
+            return httpx.Response(200, content=json.dumps({"results": []}))
+        return httpx.Response(200, content=json.dumps(
+            {"results": [{"id": 1534205, "title": "Papaya", "original_title": "Papaya", "release_date": "2026-01-01"}]}
+        ))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        match = resolve_best_match("Papaya", year=2025, client=client)
+
+    assert match is not None
+    assert match.tmdb_id == 1534205

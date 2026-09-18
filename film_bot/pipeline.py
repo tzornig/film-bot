@@ -24,6 +24,7 @@ from film_bot.notifier import NotifierError, send_followed_screening_alert, send
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper
+from film_bot.scrapers.ims import ImsScraper
 from film_bot.scrapers.ingresso import IngressoScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
@@ -35,7 +36,7 @@ SCRAPERS: list[Scraper] = [
     CinematecaScraper(),
     CineSescScraper(),
     IngressoScraper("belas-artes", "Cine Belas Artes", theater_id="1566"),
-    IngressoScraper("ims-paulista", "IMS Paulista", theater_id="1476"),
+    ImsScraper(),
 ]
 
 

@@ -23,7 +23,7 @@ wired up to a recurring schedule (cron/systemd timer) on a real server.
 | Other Sesc units (Pinheiros, Pompeia, etc.) | Not started |
 | Cine Belas Artes (REAG) | ✅ Built and live-verified, via Ingresso.com's API (film_bot/scrapers/ingresso.py) |
 | CCBB-SP | Not started |
-| IMS-SP | ✅ Built and live-verified, via Ingresso.com's API (film_bot/scrapers/ingresso.py) |
+| IMS-SP | ✅ Built and live-verified, via IMS's own programme API (film_bot/scrapers/ims.py) - Ingresso.com lists only its paid sessions |
 | CinUSP | Not started |
 | Cine Marquise | Not started |
 | CineSala | Not started |

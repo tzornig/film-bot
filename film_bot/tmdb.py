@@ -203,8 +203,24 @@ def resolve_best_match(
     share one with TMDB's credits, or nothing is returned. A generic retrospective title with no
     year ("A Despedida", "Você e Eu") otherwise resolves to whichever recent film shares it -
     found live in a Larisa Shepitko retrospective, where both matched the wrong decade.
+
+    TMDB's search treats `year` as a hard filter, and a venue's year can be off by one from
+    TMDB's (IMS lists Papaya as 2025, TMDB as 2026), so a year-filtered search that finds nothing
+    is retried without it - the year then only orders the candidates.
     """
-    results = search_movie(title, year=year, client=client)
+    match = _pick(title, search_movie(title, year=year, client=client), year, director, client)
+    if match is None and year:
+        match = _pick(title, search_movie(title, client=client), year, director, client)
+    return match
+
+
+def _pick(
+    title: str,
+    results: list[TMDBResult],
+    year: int | None,
+    director: str | None,
+    client: httpx.Client | None,
+) -> TMDBResult | None:
     plausible = [r for r in results if _title_similarity(title, r) >= MIN_TITLE_SIMILARITY]
     if year:
         exact = [r for r in plausible if r.release_year == year]

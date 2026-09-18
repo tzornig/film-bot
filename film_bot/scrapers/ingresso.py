@@ -7,6 +7,9 @@ weeks out) matched this API exactly. One request per venue returns every listed 
 https://api-content.ingresso.com/v0/sessions/city/{CITY_ID}/theater/{theater_id}
 Theater ids come from /v0/theaters/city/{CITY_ID}. Beware near-namesakes there: 1607 "Cinesystem
 Belas Artes Frei Caneca" is a different cinema from 1566 "Cinema Belas Artes".
+
+Not a complete source for every venue: for IMS Paulista (1476) it lists only paid sessions, so
+IMS has its own scraper (ims.py) - check a venue's own site before relying on this one.
 """
 
 from __future__ import annotations
