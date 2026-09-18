@@ -24,6 +24,7 @@ from film_bot.models import Match, MatchSubscriber, RawScreening, ResolvedScreen
 from film_bot.notifier import NotifierError, send_followed_screening_alert, send_screening_alert
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.belas_artes import BelasArtesScraper
+from film_bot.scrapers.cine_marquise import CineMarquiseScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.ims import ImsScraper
@@ -45,6 +46,7 @@ SCRAPERS: list[Scraper] = [
     SescScraper("sesc-24-de-maio", "Sesc 24 de Maio", "2"),
     BelasArtesScraper(),
     ImsScraper(),
+    CineMarquiseScraper(),
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
 ]
 
