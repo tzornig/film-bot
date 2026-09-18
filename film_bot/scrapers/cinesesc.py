@@ -19,6 +19,7 @@ import time
 from datetime import date, datetime
 
 import httpx
+from bs4 import BeautifulSoup
 
 from film_bot.models import RawScreening
 from film_bot.scrapers.base import REQUEST_DELAY_SECONDS, make_client
@@ -40,12 +41,18 @@ PAGE_SIZE = 100
 # a "Cursos e Oficinas"-tagged masterclass shares the unit id but isn't a screening.
 FILM_LANGUAGE_TAG = "cinema"
 
-# Editorial text on a detail page includes a freeform tech sheet ("Direção: ... País: ... Ano:
-# 1974 Duração: ..."), inconsistently marked up (looks pasted from Word/Google Docs, unlike
-# Cinemateca's structured tech-sheet HTML) - a plain regex over the raw page text is more robust
-# here than trying to parse specific tags. No "título original" field is exposed, only the year,
-# but that alone is what TMDB resolution needs most to disambiguate a bare title (see tmdb.py).
-_YEAR_RE = re.compile(r"Ano:\s*(\d{4})")
+# A detail page's editorial text ends with a tech sheet per film, in listing order ("Direção: Ali
+# Asgari / País: ... / Ano: 2025 / Duração: ..."), pasted in with inconsistent markup - names are
+# sometimes split across inline tags ("Wate<b>rs</b>"). So the fields are read from the body's text
+# joined without separators, not from specific tags. No "título original" is exposed. The director
+# is what rejects a same-titled film by someone else (A Divina Comédia 2025 is Ali Asgari's, not
+# Oliveira's - a real wrong match before the director was read, found 2026-09-18).
+_SHEET_FIELD_RE = re.compile(
+    r"(Direção|Ano)\s*:\s*(.+?)\s*(?=(?:País|Ano|Duração|Gênero|Classificação|Direção)\s*:|\n|$)"
+)
+# "Direção: LK" - initials can't match TMDB's credits ("Lincoln Péricles"), and a director that
+# doesn't match makes resolution reject the right film, so they're worse than no director at all.
+_MIN_DIRECTOR_LETTERS = 4
 
 # CineSesc bundles two films into one listing two different ways: an explicit "SESSÃO DUPLA |"
 # (double session) prefix joining them with " e " (and), or just "TITLE A + TITLE B". Left as-is,
@@ -109,11 +116,30 @@ def _to_raw_screenings(activity: dict, venue_slug: str = SLUG) -> list[RawScreen
     ]
 
 
-def _fetch_year(client: httpx.Client, detail_url: str) -> int | None:
+def _tech_sheets(html: str) -> list[dict]:
+    """Each film's {"director", "year"} from a detail page, in page order."""
+    soup = BeautifulSoup(html, "html.parser")
+    body = soup.body or soup
+    for br in body.find_all("br"):
+        br.replace_with("\n")
+    sheets: list[dict] = []
+    for label, value in _SHEET_FIELD_RE.findall(body.get_text("")):
+        # Each sheet opens with its director; a second year without one is a new (director-less) sheet.
+        if label == "Direção" or not sheets or sheets[-1]["year"] is not None:
+            sheets.append({"director": None, "year": None})
+        if label == "Direção":
+            if len(re.sub(r"\W", "", value)) >= _MIN_DIRECTOR_LETTERS:
+                sheets[-1]["director"] = value
+        else:
+            year = re.match(r"\d{4}", value)
+            sheets[-1]["year"] = int(year.group()) if year else None
+    return sheets
+
+
+def _fetch_tech_sheets(client: httpx.Client, detail_url: str) -> list[dict]:
     resp = client.get(detail_url)
     resp.raise_for_status()
-    match = _YEAR_RE.search(resp.text)
-    return int(match.group(1)) if match else None
+    return _tech_sheets(resp.text)
 
 
 def _fetch_activities(client: httpx.Client, unit_id: str = UNIT_ID) -> list[dict]:
@@ -159,19 +185,23 @@ class SescScraper:
                 if _is_film(activity) and activity.get("dataPrimeiraSessao") and activity.get("dataUltimaSessao")
                 for screening in _to_raw_screenings(activity, self.slug)
             ]
-            # A split double-feature shares one detail_url between its two halves - cache by URL
-            # so that page isn't fetched twice for the same activity.
-            year_by_url: dict[str, int | None] = {}
+            # A split double feature's halves share one detail page, which has a sheet per film:
+            # fetch it once, then pair each film with its own sheet by position.
+            films_by_url: dict[str, list[RawScreening]] = {}
             for screening in screenings:
-                if not screening.detail_url:
-                    continue
-                if screening.detail_url not in year_by_url:
-                    try:
-                        year_by_url[screening.detail_url] = _fetch_year(client, screening.detail_url)
-                    except httpx.HTTPError:
-                        year_by_url[screening.detail_url] = None
-                    time.sleep(REQUEST_DELAY_SECONDS)
-                screening.film_year = year_by_url[screening.detail_url]
+                if screening.detail_url:
+                    films_by_url.setdefault(screening.detail_url, []).append(screening)
+            for url, films in films_by_url.items():
+                try:
+                    sheets = _fetch_tech_sheets(client, url)
+                except httpx.HTTPError:
+                    sheets = []  # enrichment only - resolution falls back to the title alone
+                time.sleep(REQUEST_DELAY_SECONDS)
+                if len(sheets) != len(films):
+                    # Can't tell which sheet is whose, unless there's just the one film.
+                    sheets = sheets[:1] if len(films) == 1 else []
+                for film, sheet in zip(films, sheets):
+                    film.film_year, film.director = sheet["year"], sheet["director"]
         return screenings
 
 

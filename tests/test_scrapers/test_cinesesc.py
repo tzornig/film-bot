@@ -189,3 +189,53 @@ def test_another_sesc_unit_queries_its_own_unit_and_is_its_own_venue(monkeypatch
     assert queried_units == ["53"]
     assert screenings and {s.venue_slug for s in screenings} == {"sesc-consolacao"}
     assert (scraper.slug, scraper.name) == ("sesc-consolacao", "Sesc Consolação")
+
+
+def test_each_half_of_a_double_bill_gets_its_own_tech_sheet(monkeypatch):
+    """"A Mulher Sem Cabeça + Lucrécia": one page, two sheets in listing order. Both halves used to
+    get the first sheet's year; the page's truncated og:description (a decoy "Direção:") is ignored,
+    and a name split across tags ("Mar<span>tel</span>") is read whole."""
+    activities_payload = {
+        "atividade": [
+            {
+                "titulo": "A Mulher Sem Cabeça + Lucrécia",
+                "link": "/programacao/a-mulher-sem-cabeca-lucrecia",
+                "dataPrimeiraSessao": "2026-09-20T19:00",
+                "dataUltimaSessao": "2026-09-20T19:00",
+                "tipos_linguagens": [{"titulo": "Cinema"}],
+            }
+        ]
+    }
+    detail_html = (FIXTURES / "cinesesc_detail_double_bill.html").read_text()
+    monkeypatch.setattr(cinesesc_module.time, "sleep", lambda _: None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(ACTIVITIES_API_URL):
+            return httpx.Response(200, content=json.dumps(activities_payload))
+        return httpx.Response(200, text=detail_html)
+
+    monkeypatch.setattr(cinesesc_module, "make_client", lambda **kw: httpx.Client(transport=httpx.MockTransport(handler)))
+
+    screenings = CineSescScraper().fetch_screenings()
+
+    assert [(s.raw_title, s.film_year, s.director) for s in screenings] == [
+        ("A Mulher Sem Cabeça", 2008, "Lucrecia Martel"),
+        ("Lucrécia", 2007, "Cristiano Burlan"),
+    ]
+
+
+def test_a_director_given_only_as_initials_is_left_out():
+    # "LK" can't match TMDB's credits for the film, and a mismatched director rejects the right film.
+    from film_bot.scrapers.cinesesc import _tech_sheets
+
+    html = "<body><p>Direção: LK<br />País: Brasil<br />Ano: 2026<br />Duração: 9min</p></body>"
+
+    assert _tech_sheets(html) == [{"director": None, "year": 2026}]
+
+
+def test_the_uma_mulher_detail_page_yields_its_director_too():
+    from film_bot.scrapers.cinesesc import _tech_sheets
+
+    sheets = _tech_sheets((FIXTURES / "cinesesc_detail_uma_mulher.html").read_text())
+
+    assert sheets == [{"director": "John Cassavetes", "year": 1974}]
