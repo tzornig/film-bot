@@ -21,7 +21,7 @@ wired up to a recurring schedule (cron/systemd timer) on a real server.
 | Cinemateca Brasileira | ✅ Built and live-verified |
 | CineSesc | ✅ Built and live-verified (no year-based disambiguation yet - see below) |
 | Other Sesc units (Pinheiros, Pompeia, etc.) | Not started |
-| Cine Belas Artes (REAG) | ✅ Built and live-verified, via Ingresso.com's API (film_bot/scrapers/ingresso.py) |
+| Cine Belas Artes (REAG) | ✅ Built and live-verified, from its own site (film_bot/scrapers/belas_artes.py): regular programme parsed in code, special events read by Gemini and verified against the page text |
 | CCBB-SP | Not started |
 | IMS-SP | ✅ Built and live-verified, via IMS's own programme API (film_bot/scrapers/ims.py) - Ingresso.com lists only its paid sessions |
 | CinUSP | Not started |

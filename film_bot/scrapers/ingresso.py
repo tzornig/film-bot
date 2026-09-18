@@ -8,8 +8,10 @@ https://api-content.ingresso.com/v0/sessions/city/{CITY_ID}/theater/{theater_id}
 Theater ids come from /v0/theaters/city/{CITY_ID}. Beware near-namesakes there: 1607 "Cinesystem
 Belas Artes Frei Caneca" is a different cinema from 1566 "Cinema Belas Artes".
 
-Not a complete source for every venue: for IMS Paulista (1476) it lists only paid sessions, so
-IMS has its own scraper (ims.py) - check a venue's own site before relying on this one.
+Not a complete source for every venue, and not currently used by the pipeline: for IMS Paulista
+(1476) it lists only paid sessions, and for Belas Artes (1566) it missed special sessions only the
+venue's monthly page lists - both now have their own scrapers (ims.py, belas_artes.py). Kept for
+venues where a coverage check against their own site shows it complete.
 """
 
 from __future__ import annotations
