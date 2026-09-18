@@ -322,6 +322,11 @@ def resolve_best_match(
     return match
 
 
+def _year_agrees(result: TMDBResult, year: int | None) -> bool:
+    """No year from the venue, or TMDB's within the usual one-year regional lag of it."""
+    return year is None or (result.release_year is not None and abs(result.release_year - year) <= 1)
+
+
 def _pick(
     title: str,
     results: list[TMDBResult],
@@ -351,8 +356,11 @@ def _pick(
         directors = fetch_directors(result.tmdb_id, client=client)
         if directors_agree(wanted, directors):
             return result
-        if not directors and uncredited is None:
+        if not directors and uncredited is None and _year_agrees(result, year):
             # TMDB has no director on record (common for obscure Brazilian titles) - that's
-            # missing evidence, not a conflict. Only fall back to it if no candidate agrees.
+            # missing evidence, not a conflict. Only fall back to it if no candidate agrees, and
+            # only if the year doesn't contradict the venue's either: with neither director nor
+            # year on TMDB, a same-titled entry matched nothing we know ("A Divina Comédia", 2025,
+            # Ali Asgari went to a bare, undated TMDB entry - found 2026-09-18).
             uncredited = result
     return uncredited

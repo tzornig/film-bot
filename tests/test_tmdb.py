@@ -391,3 +391,20 @@ def test_directors_agree_tolerates_spelling_variants_but_not_different_people():
     from film_bot.tmdb import directors_agree
     assert directors_agree({"silvio back"}, {"sylvio back"})
     assert not directors_agree({"marcelo caetano"}, {"marcelo gomes"})
+
+
+def test_a_director_less_candidate_must_not_contradict_the_venues_year(with_fake_api_key):
+    # "A Divina Comédia" (Ali Asgari, 2025): Oliveira's 1991 film is ruled out by the director, and
+    # a bare TMDB entry with no director *and* no year must not win by default either.
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/search/movie"):
+            return httpx.Response(200, content=json.dumps({"results": [
+                {"id": 104482, "title": "A Divina Comédia", "original_title": "A Divina Comédia", "release_date": "1991-01-01"},
+                {"id": 1331067, "title": "A Divina Comédia", "original_title": "A Divina Comédia", "release_date": ""},
+            ]}))
+        tmdb_id = int(request.url.path.split("/")[-2])
+        crew = [{"name": "Manoel de Oliveira", "job": "Director"}] if tmdb_id == 104482 else []
+        return httpx.Response(200, content=json.dumps({"crew": crew}))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert resolve_best_match("A Divina Comédia", year=2025, director="Ali Asgari", client=client) is None
