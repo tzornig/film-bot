@@ -27,6 +27,7 @@ from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.ims import ImsScraper
+from film_bot.scrapers.velox import VeloxScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
 from film_bot.tmdb import TMDBError, resolve_best_match
 from film_bot.watchlist_match import ensure_film_details, load_watchlist_films, match_watchlist_film
@@ -44,6 +45,7 @@ SCRAPERS: list[Scraper] = [
     SescScraper("sesc-24-de-maio", "Sesc 24 de Maio", "2"),
     BelasArtesScraper(),
     ImsScraper(),
+    VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
 ]
 
 
