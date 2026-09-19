@@ -220,9 +220,42 @@ def test_a_scraper_that_raises_does_not_crash_the_run(db_path, monkeypatch):
     assert result.matches_found == 0
 
 
-def test_format_date_summary_uses_brazilian_dd_mm_style():
-    assert pipeline_module._format_date_summary(date(2026, 9, 17), date(2026, 9, 17)) == "17/09"
-    assert pipeline_module._format_date_summary(date(2026, 9, 11), date(2026, 11, 11)) == "11/09 a 11/11"
+def _summary(start, end, *showtimes):
+    return pipeline_module._format_date_summary(start, end, list(showtimes))
+
+
+def test_a_single_session_gives_weekday_date_and_time():
+    # Un Chien Andalou at CineSesc, from the 2026-09-18 dry-run.
+    assert _summary(date(2026, 9, 20), date(2026, 9, 20), datetime(2026, 9, 20, 16, 0)) == "dom, 20/09, às 16h"
+
+
+def test_several_sessions_in_one_day_list_every_time():
+    assert _summary(
+        date(2026, 9, 19), date(2026, 9, 19), datetime(2026, 9, 19, 16, 15), datetime(2026, 9, 19, 18, 30)
+    ) == "sáb, 19/09, às 16h15 e 18h30"
+
+
+def test_a_few_days_list_each_day_instead_of_a_misleading_range():
+    # Dr. Strangelove at CinUSP Paulo Emílio: two sessions, not a daily run from 21/09 to 02/10.
+    assert _summary(
+        date(2026, 9, 21), date(2026, 10, 2), datetime(2026, 9, 21, 16, 0), datetime(2026, 10, 2, 19, 0)
+    ) == "seg, 21/09, às 16h; sex, 02/10, às 19h"
+
+
+def test_a_long_run_is_a_range_with_weekdays():
+    # O Convite at CineSala: sessions on six days.
+    sessions = [datetime(2026, 9, d, 18, 40) for d in range(18, 24)]
+    assert _summary(date(2026, 9, 18), date(2026, 9, 23), *sessions) == "de sex, 18/09 a qua, 23/09"
+
+
+def test_a_run_whose_sessions_arent_all_known_stays_a_range():
+    # CineSesc only gives a run's first session.
+    assert _summary(date(2026, 9, 16), date(2026, 9, 19), datetime(2026, 9, 16, 18, 0)) == "de qua, 16/09 a sáb, 19/09"
+
+
+def test_a_midnight_time_is_a_date_without_a_time():
+    # Sesc Digital's online listings start at 0h00.
+    assert _summary(date(2026, 9, 11), date(2026, 9, 11), datetime(2026, 9, 11, 0, 0)) == "sex, 11/09"
 
 
 def test_two_screenings_of_the_same_film_at_the_same_venue_send_one_combined_message(

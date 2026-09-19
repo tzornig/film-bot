@@ -11,7 +11,7 @@ import json
 import logging
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import httpx
@@ -273,24 +273,57 @@ def _already_notified(conn: sqlite3.Connection) -> set[tuple[int, int]]:
     return {(row["subscriber_id"], row["screening_id"]) for row in rows}
 
 
-def _format_date_summary(start: date | None, end: date | None) -> str:
-    """DD/MM, Portuguese-styled - subscribers are Brazilian and the message itself is in
-    Portuguese, so a bare ISO date (and an English "to" for a range) read oddly out of place."""
+_WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+
+# Listing each day's sessions stays short and exact up to this many days; past it, a date range
+# reads better than a long list.
+MAX_LISTED_DAYS = 3
+
+
+def _format_day(day: date) -> str:
+    return f"{_WEEKDAYS[day.weekday()]}, {day.strftime('%d/%m')}"
+
+
+def _format_time(moment: datetime) -> str:
+    return f"{moment.hour}h" if moment.minute == 0 else f"{moment.hour}h{moment.minute:02d}"
+
+
+def _join_pt(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " e " + items[-1]
+
+
+def _format_date_summary(start: date | None, end: date | None, showtimes: list[datetime] = ()) -> str:
+    """When a subscriber can go, in Portuguese: "dom, 20/09, às 16h" for one session, each day's
+    sessions for a few days ("seg, 21/09, às 16h; sex, 02/10, às 19h"), or a range with weekdays
+    ("de qui, 18/09 a qua, 23/09"). A range alone ("21/09 a 02/10") read as a daily run for what was
+    really two sessions.
+
+    Sessions are only listed when they're known to cover the whole run: CineSesc gives just a
+    run's first session, so its multi-day runs stay a range. A 00:00 time is a date with no time
+    (Sesc Digital's online listings), so it's shown without one."""
     if start is None:
         return ""
+    end = end or start
+    sessions = sorted(set(showtimes))
+    complete = bool(sessions) and sessions[0].date() == start and sessions[-1].date() == end
+    days = sorted({s.date() for s in sessions})
+    if complete and len(days) <= MAX_LISTED_DAYS:
+        parts = []
+        for day in days:
+            times = [_format_time(s) for s in sessions if s.date() == day and (s.hour, s.minute) != (0, 0)]
+            parts.append(f"{_format_day(day)}, às {_join_pt(times)}" if times else _format_day(day))
+        return "; ".join(parts)
     if start == end:
-        return start.strftime("%d/%m")
-    return f"{start.strftime('%d/%m')} a {end.strftime('%d/%m')}"
+        return _format_day(start)
+    return f"de {_format_day(start)} a {_format_day(end)}"
 
 
 def _join_date_summaries(parts: list[str]) -> str:
-    """Combine several screenings' date summaries into one, e.g. "17/09 e 19/09" -
-    used when the same film has multiple runs a subscriber hasn't been notified about yet, so
-    they get one message covering all of them instead of a separate near-duplicate text each."""
-    parts = [p for p in parts if p]
-    if len(parts) <= 1:
-        return parts[0] if parts else ""
-    return ", ".join(parts[:-1]) + " e " + parts[-1]
+    """Combine several screenings' date summaries into one message - used when the same film has
+    multiple runs a subscriber hasn't been notified about yet, so they get one message covering
+    all of them instead of a separate near-duplicate text each. Joined with "; ", since each part
+    can already contain commas and "e" ("sáb, 19/09, às 16h e 18h")."""
+    return "; ".join(p for p in parts if p)
 
 
 def _group_matches(matches: list[Match]) -> list[list[Match]]:
@@ -320,7 +353,7 @@ def _record_notification(conn: sqlite3.Connection, match: Match) -> None:
 
 def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, dry_run: bool) -> bool:
     representative = group[0]
-    date_summary = _join_date_summaries([_format_date_summary(m.run_start_date, m.run_end_date) for m in group])
+    date_summary = _join_date_summaries([_format_date_summary(m.run_start_date, m.run_end_date, m.showtimes) for m in group])
     link = next((m.detail_url for m in group if m.detail_url), "")
 
     if dry_run:
