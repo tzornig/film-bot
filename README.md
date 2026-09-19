@@ -26,7 +26,7 @@ wired up to a recurring schedule (cron/systemd timer) on a real server.
 | Centro Cultural São Paulo (CCSP) | ✅ Built, from the Circuito Spcine listing (film_bot/scrapers/spcine.py): both rooms, festivals film by film; CCSP-run cineclubes aren't on Spcine |
 | CCBB-SP | Not planned - cinema only in occasional festivals, as free text |
 | IMS-SP | ✅ Built and live-verified, via IMS's own programme API (film_bot/scrapers/ims.py) - Ingresso.com lists only its paid sessions |
-| CinUSP | Not started |
+| CinUSP Paulo Emílio and CinUSP Maria Antônia | ✅ Built, from cinusp.webhostusp.sti.usp.br (film_bot/scrapers/cinusp.py): per-film pages with every session's room, year and director; one venue per room |
 | Cine Marquise | ✅ Built, from its own site (film_bot/scrapers/cine_marquise.py): programme with exact session links, film pages for original title/year/director; coverage checked against AdoroCinema |
 | CineSala | ✅ Built, from Velox Tickets (film_bot/scrapers/velox.py): per-date programme JSON with original titles; coverage checked against cinesala.com.br |
 

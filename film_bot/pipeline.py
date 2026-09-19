@@ -27,6 +27,7 @@ from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cine_marquise import CineMarquiseScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
+from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
 from film_bot.scrapers.ims import ImsScraper
 from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
@@ -48,6 +49,9 @@ SCRAPERS: list[Scraper] = [
     BelasArtesScraper(),
     ImsScraper(),
     CineMarquiseScraper(),
+    # One site, two rooms - each its own venue, so an alert says which (Thomas asked for this).
+    CinuspScraper(CAMPUS, "cinusp-paulo-emilio", "CinUSP Paulo Emílio"),
+    CinuspScraper(MARIA_ANTONIA, "cinusp-maria-antonia", "CinUSP Maria Antônia"),
     SpcineScraper("ccsp", "Centro Cultural São Paulo", "Spcine CCSP"),
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
 ]
