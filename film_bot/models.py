@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 
 
@@ -102,8 +102,14 @@ class Match:
     screening_id: int
     tmdb_id: int
     film_title: str
+    # The title the cinema prints, which is usually the pt-BR one - film_title is whatever the
+    # subscriber's watchlist calls it. The digest shows both (see digest._title).
+    listing_title: str
     venue_name: str
     run_start_date: date | None
     run_end_date: date | None
     showtimes: list[datetime]
     detail_url: str | None
+    # The other watchlists this film is also on, when it's on more than one - a film on both the
+    # subscriber's own list and a followed one says so (see digest._source).
+    also_on_display_names: list[str] = field(default_factory=list)

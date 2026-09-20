@@ -110,3 +110,24 @@ def test_film_on_both_own_and_followed_watchlist_prefers_own():
     assert len(matches) == 1
     assert matches[0].is_own_watchlist is True
     assert matches[0].watchlist_owner_display_name == "you"
+
+
+def test_a_film_on_the_subscribers_own_and_a_followed_list_is_reported_as_on_both():
+    screening = ResolvedScreening(
+        screening_id=1, venue_name="CineSesc", tmdb_id=42,
+        raw_screening=RawScreening(venue_slug="cinesesc", raw_title="Limite", showtimes=[]),
+        canonical_title="Limite",
+    )
+    subscriber = MatchSubscriber(
+        id=1,
+        watchlists=[
+            WatchlistSource(owner_display_name="you", is_own=True, tmdb_ids={42}),
+            WatchlistSource(owner_display_name="Giulia", is_own=False, tmdb_ids={42}),
+        ],
+    )
+
+    matches = find_new_matches([screening], [subscriber], already_notified=set())
+
+    assert len(matches) == 1
+    assert matches[0].is_own_watchlist is True
+    assert matches[0].also_on_display_names == ["Giulia"]

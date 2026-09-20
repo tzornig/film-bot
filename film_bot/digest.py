@@ -1,0 +1,161 @@
+"""One run's matches for one subscriber, rendered as a single WhatsApp message.
+
+Replaces one message per film (see the 2026-09-19 run: 10 sent, 3 delivered - WhatsApp drops
+marketing messages past a per-person limit, silently). One message per run means one message to
+drop or deliver, and it labels each film's source inline ("sua lista" / "lista de Giulia" / "lista dos dois"), so the
+own-list and followed-list templates collapse into one.
+
+The whole list has to be ONE line: a template *parameter* may not contain a newline, a tab, or 4+
+consecutive spaces, and Meta rejects the send outright if it does. The template's own fixed text
+carries the line breaks (see notifier.SCREENING_DIGEST_TEMPLATE), so the structure here is
+punctuation: " | " between cinemas, " • " between films (never commas - real titles contain them,
+e.g. "Cinema, Aspirinas e Urubus"), " - " between a film's fields.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from film_bot.models import Match
+from film_bot.tmdb import normalize_title
+
+# Meta's limit is 1024 characters per parameter. Stay under it: a busy week (2026-09-19: 10 films
+# for one subscriber) fits easily, a festival week might not, and an over-long parameter is
+# rejected at send time - the one failure mode this whole redesign exists to avoid.
+MAX_LIST_CHARS = 900
+
+_WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+
+# Past this many distinct days, a film's sessions read as a range rather than a list.
+MAX_LISTED_DAYS = 3
+
+
+def _day(when: date, today: date) -> str:
+    delta = (when - today).days
+    if delta == 0:
+        return "hoje"
+    if delta == 1:
+        return "amanhã"
+    return f"{_WEEKDAYS[when.weekday()]} {when:%d/%m}"
+
+
+def _time(moment: datetime) -> str:
+    return f"{moment.hour}h" if moment.minute == 0 else f"{moment.hour}h{moment.minute:02d}"
+
+
+def _sessions(match: Match, today: date) -> str:
+    """When this run plays: "hoje 17h", "qua 23/09 19h; qui 01/10 16h", "de 18/09 a 23/09".
+
+    Sessions are only listed when they cover the whole run - CineSesc publishes just a run's first
+    session, so its multi-day runs stay a range. A 00:00 time is a date with no time (Sesc Digital).
+    """
+    start, end = match.run_start_date, match.run_end_date or match.run_start_date
+    if start is None:
+        return ""
+    sessions = sorted(set(match.showtimes))
+    days = sorted({s.date() for s in sessions})
+    complete = bool(sessions) and sessions[0].date() == start and sessions[-1].date() == end
+    if complete and len(days) <= MAX_LISTED_DAYS:
+        parts = []
+        for day in days:
+            times = [_time(s) for s in sessions if s.date() == day and (s.hour, s.minute) != (0, 0)]
+            parts.append(" ".join([_day(day, today), *times]))
+        return "; ".join(parts)
+    if start == end:
+        return _day(start, today)
+    return f"de {_day(start, today)} a {_day(end, today)}"
+
+
+# A title long enough to crowd out the rest of the line is shown up to its subtitle: "Dr.
+# Strangelove or: How I Learned to Stop Worrying and Love the Bomb" -> "Dr. Strangelove".
+MAX_ALT_TITLE_CHARS = 40
+
+
+def _shorten(title: str) -> str:
+    if len(title) <= MAX_ALT_TITLE_CHARS:
+        return title
+    for separator in (" or:", ":", " -"):
+        head = title.split(separator)[0]
+        if head != title and len(head) <= MAX_ALT_TITLE_CHARS:
+            return head
+    return title
+
+
+def _title(match: Match) -> str:
+    """The title as the cinema prints it, with the watchlist's own title after it when they
+    differ ("Um Cão Andaluz (Un Chien Andalou)") - the first is what's on the door, the second is
+    what the subscriber put on their list."""
+    listed = (match.listing_title or match.film_title).strip()
+    known = (match.film_title or "").strip()
+    if known and normalize_title(known) != normalize_title(listed):
+        return f"*{listed}* ({_shorten(known)})"
+    return f"*{listed}*"
+
+
+def _join_pt(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " e " + items[-1]
+
+
+def _source(match: Match) -> str:
+    """Whose list(s) the film is on: "sua lista", "lista de Giulia", or "lista dos dois" when it's
+    on the subscriber's own list and one they follow (Thomas's wording, 2026-09-20).
+
+    Always "de Giulia", never "da/do": the article agrees with the name's gender, which a
+    display_name doesn't tell us.
+    """
+    if match.is_own_watchlist and len(match.also_on_display_names) == 1:
+        return "lista dos dois"
+    first = "sua lista" if match.is_own_watchlist else f"lista de {match.watchlist_owner_display_name}"
+    if not match.also_on_display_names:
+        return first
+    # Three or more lists: name them, since "dos dois" no longer says who.
+    return _join_pt([first, *(f"a de {name}" for name in match.also_on_display_names)])
+
+
+def _sort_key(match: Match) -> tuple:
+    return (match.run_start_date or date.max, match.venue_name, match.film_title)
+
+
+def format_film_list(matches: list[Match], today: date | None = None) -> str:
+    """The message's film list, as one line grouped by cinema, soonest cinema first."""
+    today = today or date.today()
+    by_venue: dict[str, list[Match]] = {}
+    for match in sorted(matches, key=_sort_key):
+        by_venue.setdefault(match.venue_name, []).append(match)
+
+    groups = []
+    for venue, venue_matches in by_venue.items():
+        films = [
+            " - ".join(filter(None, [_title(m), _source(m), _sessions(m, today)]))
+            for m in venue_matches
+        ]
+        groups.append((venue, films))
+
+    line = _render(groups)
+    dropped = 0
+    # Trim from the end (the furthest-out cinema) until it fits, rather than lose the whole send.
+    while len(line) > MAX_LIST_CHARS and groups:
+        if len(groups[-1][1]) > 1:
+            groups[-1][1].pop()
+        else:
+            groups.pop()
+        dropped += 1
+        line = _render(groups, dropped)
+    return line
+
+
+def _render(groups: list[tuple[str, list[str]]], dropped: int = 0) -> str:
+    line = " | ".join(f"{venue}: " + " • ".join(films) for venue, films in groups if films)
+    if dropped:
+        line += f" | e mais {dropped} filme(s)"
+    return line
+
+
+def format_headline(matches: list[Match]) -> str:
+    """The header's count: "10 filmes em 4 cinemas"."""
+    films = len({m.tmdb_id for m in matches})
+    venues = len({m.venue_name for m in matches})
+    return (
+        f"{films} filme{'s' if films != 1 else ''} em "
+        f"{venues} cinema{'s' if venues != 1 else ''}"
+    )

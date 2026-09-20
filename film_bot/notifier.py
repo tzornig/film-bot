@@ -30,11 +30,38 @@ SCREENING_ALERT_TEMPLATE = "screening_alert"
 #   Letterboxd de {{2}}, vai passar no cinema {{3}}. Sessão marcada para {{4}}. Veja os detalhes
 #   completos e horários aqui: {{5}} Não perca essa sessão!"
 SCREENING_ALERT_FOLLOWED_TEMPLATE = "screening_alert_followed"
+# One message per run listing every film, replacing both templates above - see digest.py for why
+# (a per-person limit silently drops marketing messages past the first few). Placeholders:
+# {{1}} the film list as one line, {{2}} "8 filmes em 4 cinemas". Body submitted as, with the line
+# breaks in the template's own text (a *parameter* may never contain one):
+#   "Novidades no cinema em São Paulo:
+#
+#   {{1}}
+#
+#   Ao todo, {{2}} em cartaz."
+# The count sits at the end because Meta rejects a template ending with a placeholder - some text
+# has to follow the list, so it carries the count rather than a disclaimer (Thomas cut that line
+# on 2026-09-20). "em cartaz" is there because a trailing "." after the placeholder is NOT enough:
+# submitting "Ao todo: {{2}}." came back as error 2388299 "Variables can't be at the start or end
+# of the template". Submitted 2026-09-20, id 1590226902784956, PENDING.
+SCREENING_DIGEST_TEMPLATE = "screening_digest"
 TEMPLATE_LANGUAGE = "pt_BR"
 
 
 class NotifierError(RuntimeError):
     """Raised when the WhatsApp Graph API rejects a send (bad token, unapproved template, etc.)."""
+
+
+def send_digest(
+    to_whatsapp_number: str,
+    film_list: str,
+    headline: str,
+    client: httpx.Client | None = None,
+) -> str:
+    """Send one run's whole list of films as a single message. Returns the wamid Meta assigns."""
+    return _send_template(
+        to_whatsapp_number, SCREENING_DIGEST_TEMPLATE, [film_list, headline], client=client
+    )
 
 
 def _make_client(**kwargs: object) -> httpx.Client:
