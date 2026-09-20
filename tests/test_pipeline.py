@@ -441,3 +441,66 @@ def test_the_original_title_hint_is_only_tried_after_everything_else_fails(db_pa
     assert searched == ["Os Encontros de Anna", "Les Rendez-vous d'Anna"]
     assert result.matches_found == 1
     assert len(sent) == 1
+
+
+def _counting_resolve(monkeypatch, calls: list[str], fail: set[str] = frozenset()):
+    def resolve(title, year=None, director=None, client=None):
+        calls.append(title)
+        if title in fail:
+            raise TMDBError("TMDB request failed (ReadTimeout)")
+        if title == "Unknown Film":
+            return None
+        return TMDBResult(tmdb_id=331482, title="Cría cuervos...", original_title="Cría cuervos...", release_year=1976)
+
+    monkeypatch.setattr(pipeline_module, "resolve_best_match", resolve)
+
+
+def test_a_later_run_reuses_stored_tmdb_resolutions_hits_and_misses(db_path, monkeypatch):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    screenings = [_screening(), _screening(title="Unknown Film", start=date(2026, 9, 21))]
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper(screenings)])
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: "wamid.1")
+    calls = []
+    _counting_resolve(monkeypatch, calls)
+
+    pipeline_module.run_pipeline(db_path=db_path)
+    assert sorted(calls) == ["Cría cuervos", "Unknown Film"]
+
+    calls.clear()
+    conn = sqlite3.connect(db_path)
+    conn.execute("DELETE FROM notifications_sent")  # so the stored hit must still produce a match
+    conn.commit()
+    conn.close()
+    result = pipeline_module.run_pipeline(dry_run=True, db_path=db_path)
+
+    assert calls == []
+    assert result.matches_found == 1
+
+
+def test_an_expired_tmdb_resolution_is_looked_up_again(db_path, monkeypatch):
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    calls = []
+    _counting_resolve(monkeypatch, calls)
+    pipeline_module.run_pipeline(dry_run=True, db_path=db_path)
+
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "UPDATE tmdb_resolutions SET resolved_at = datetime('now', ?)",
+        (f"-{pipeline_module.RESOLUTION_MAX_AGE_DAYS + 1} days",),
+    )
+    conn.commit()
+    conn.close()
+    pipeline_module.run_pipeline(dry_run=True, db_path=db_path)
+
+    assert calls == ["Cría cuervos", "Cría cuervos"]
+
+
+def test_a_failed_tmdb_lookup_is_not_stored(db_path, monkeypatch):
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening(title="Timeout Film")])])
+    calls = []
+    _counting_resolve(monkeypatch, calls, fail={"Timeout Film"})
+
+    pipeline_module.run_pipeline(dry_run=True, db_path=db_path)
+    pipeline_module.run_pipeline(dry_run=True, db_path=db_path)
+
+    assert calls == ["Timeout Film", "Timeout Film"]

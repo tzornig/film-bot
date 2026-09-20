@@ -51,6 +51,19 @@ CREATE TABLE IF NOT EXISTS letterboxd_resolutions (
     resolved_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Caches resolve_best_match's answer for one listing's query (title, year, director - as JSON), so
+-- a film that stays listed for weeks costs its TMDB searches once, not every run. tmdb_id is NULL
+-- when nothing was trustworthy; that's cached too. Rows expire (see pipeline.RESOLUTION_MAX_AGE_DAYS)
+-- so resolver fixes and new TMDB entries reach listings already seen.
+CREATE TABLE IF NOT EXISTS tmdb_resolutions (
+    query TEXT PRIMARY KEY,
+    tmdb_id INTEGER,
+    title TEXT,
+    original_title TEXT,
+    release_year INTEGER,
+    resolved_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS watchlist_films (
     watchlist_subscription_id INTEGER NOT NULL REFERENCES watchlist_subscriptions(id) ON DELETE CASCADE,
     film_id INTEGER NOT NULL REFERENCES films(id) ON DELETE CASCADE,

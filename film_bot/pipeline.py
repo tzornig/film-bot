@@ -32,7 +32,7 @@ from film_bot.scrapers.ims import ImsScraper
 from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
-from film_bot.tmdb import TMDBError, resolve_best_match
+from film_bot.tmdb import TMDBError, TMDBResult, resolve_best_match
 from film_bot.watchlist_match import ensure_film_details, load_watchlist_films, match_watchlist_film
 
 logger = logging.getLogger(__name__)
@@ -105,6 +105,36 @@ def _upsert_screening(conn: sqlite3.Connection, venue_id: int, film_id: int | No
     return conn.execute("SELECT id FROM screenings WHERE dedup_key = ?", (dedup_key,)).fetchone()["id"]
 
 
+# How long a stored TMDB resolution is trusted. Long enough that a film listed day after day is
+# searched about once a week instead of every run (on 2026-09-19 a run spent ~410 TMDB requests,
+# nearly all repeats); short enough that a resolver fix or a film newly added to TMDB still reaches
+# listings already seen. After changing the resolver, `DELETE FROM tmdb_resolutions` applies it now.
+RESOLUTION_MAX_AGE_DAYS = 7
+
+
+def _resolve(conn: sqlite3.Connection, title: str, year: int | None, director: str | None) -> TMDBResult | None:
+    """resolve_best_match, remembered in tmdb_resolutions. A TMDBError is never stored, so a failed
+    lookup is simply retried next run."""
+    query = json.dumps([title, year, director], ensure_ascii=False)
+    row = conn.execute(
+        "SELECT tmdb_id, title, original_title, release_year FROM tmdb_resolutions "
+        "WHERE query = ? AND resolved_at > datetime('now', ?)",
+        (query, f"-{RESOLUTION_MAX_AGE_DAYS} days"),
+    ).fetchone()
+    if row is not None:
+        if row["tmdb_id"] is None:
+            return None
+        return TMDBResult(row["tmdb_id"], row["title"], row["original_title"], row["release_year"])
+
+    result = resolve_best_match(title, year=year, director=director)
+    conn.execute(
+        "INSERT OR REPLACE INTO tmdb_resolutions (query, tmdb_id, title, original_title, release_year) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (query, *((result.tmdb_id, result.title, result.original_title, result.release_year) if result else (None,) * 4)),
+    )
+    return result
+
+
 def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> list[ResolvedScreening]:
     try:
         raw_screenings = scraper.fetch_screenings()
@@ -124,7 +154,7 @@ def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> list[Reso
     for raw in raw_screenings:
         query_title = raw.original_title or raw.search_title or raw.raw_title
         try:
-            result = resolve_best_match(query_title, year=raw.film_year, director=raw.director)
+            result = _resolve(conn, query_title, raw.film_year, raw.director)
         except TMDBError as exc:
             logger.warning("TMDB lookup failed for %r: %s", query_title, exc)
             result = None
@@ -217,7 +247,7 @@ def _resolve_by_original_title_hints(conn: sqlite3.Connection, resolved_screenin
         if screening.tmdb_id is not None or not raw.original_title_hint:
             continue
         try:
-            result = resolve_best_match(raw.original_title_hint, year=raw.film_year, director=raw.director)
+            result = _resolve(conn, raw.original_title_hint, raw.film_year, raw.director)
         except TMDBError as exc:
             logger.warning("TMDB lookup failed for hint %r: %s", raw.original_title_hint, exc)
             continue

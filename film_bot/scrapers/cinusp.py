@@ -104,6 +104,39 @@ def _parse_film_page(html: str) -> dict:
     return {"title": title, "sessions": sessions, "year": film_year, "director": director}
 
 
+# Both rooms' scrapers read the same pages, so one crawl serves both: the second scraper in a run
+# reuses the first one's (saved ~50 s a run). Kept briefly, so a later run in the same process -
+# or a test with other pages - never sees a stale crawl.
+CRAWL_REUSE_SECONDS = 30 * 60
+_last_crawl: tuple[date, float, list[tuple[str, dict]]] | None = None
+
+
+def _crawl(today: date) -> list[tuple[str, dict]]:
+    """Every readable film page of the recent mostras, as (path, _parse_film_page result)."""
+    global _last_crawl
+    if _last_crawl and _last_crawl[0] == today and time.monotonic() - _last_crawl[1] < CRAWL_REUSE_SECONDS:
+        return _last_crawl[2]
+
+    films = []
+    with make_client(base_url=SITE) as client:
+        listing = client.get("/mostras")
+        listing.raise_for_status()
+        for mostra in _recent_mostras(listing.text, today):
+            time.sleep(REQUEST_DELAY_SECONDS)
+            page_list = client.get(f"{mostra}/filmes")
+            page_list.raise_for_status()
+            for path in _film_paths(page_list.text, mostra):
+                time.sleep(REQUEST_DELAY_SECONDS)
+                try:
+                    page = client.get(path)
+                    page.raise_for_status()
+                    films.append((path, _parse_film_page(page.text)))
+                except (httpx.HTTPError, AttributeError, IndexError) as exc:
+                    logger.warning("CINUSP film page %s unreadable, skipped: %s", path, exc)
+    _last_crawl = (today, time.monotonic(), films)
+    return films
+
+
 class CinuspScraper:
     def __init__(self, room: str, slug: str, name: str):
         """`room` is CAMPUS or MARIA_ANTONIA; the scraper keeps only that room's sessions."""
@@ -112,39 +145,24 @@ class CinuspScraper:
     def fetch_screenings(self, today: date | None = None) -> list[RawScreening]:
         today = today or date.today()
         screenings = []
-        with make_client(base_url=SITE) as client:
-            listing = client.get("/mostras")
-            listing.raise_for_status()
-            for mostra in _recent_mostras(listing.text, today):
-                time.sleep(REQUEST_DELAY_SECONDS)
-                films = client.get(f"{mostra}/filmes")
-                films.raise_for_status()
-                for path in _film_paths(films.text, mostra):
-                    time.sleep(REQUEST_DELAY_SECONDS)
-                    try:
-                        page = client.get(path)
-                        page.raise_for_status()
-                        film = _parse_film_page(page.text)
-                    except (httpx.HTTPError, AttributeError, IndexError) as exc:
-                        logger.warning("CINUSP film page %s unreadable, skipped: %s", path, exc)
-                        continue
-                    # Only sessions still ahead: a finished mostra must not look like a new run.
-                    showtimes = sorted(when for when, room in film["sessions"] if room == self.room and when.date() >= today)
-                    if not showtimes:
-                        continue
-                    screenings.append(
-                        RawScreening(
-                            venue_slug=self.slug,
-                            raw_title=film["title"],
-                            showtimes=showtimes,
-                            detail_url=SITE + path,
-                            run_start_date=showtimes[0].date(),
-                            run_end_date=showtimes[-1].date(),
-                            film_year=film["year"],
-                            director=film["director"],
-                            # The start date advances as sessions pass - key the run on the film's page
-                            # within its mostra, which is stable.
-                            run_id=path,
-                        )
-                    )
+        for path, film in _crawl(today):
+            # Only sessions still ahead: a finished mostra must not look like a new run.
+            showtimes = sorted(when for when, room in film["sessions"] if room == self.room and when.date() >= today)
+            if not showtimes:
+                continue
+            screenings.append(
+                RawScreening(
+                    venue_slug=self.slug,
+                    raw_title=film["title"],
+                    showtimes=showtimes,
+                    detail_url=SITE + path,
+                    run_start_date=showtimes[0].date(),
+                    run_end_date=showtimes[-1].date(),
+                    film_year=film["year"],
+                    director=film["director"],
+                    # The start date advances as sessions pass - key the run on the film's page
+                    # within its mostra, which is stable.
+                    run_id=path,
+                )
+            )
         return screenings

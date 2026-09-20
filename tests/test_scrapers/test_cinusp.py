@@ -53,7 +53,7 @@ def test_an_unknown_room_is_skipped_rather_than_guessed():
     assert rooms == [CAMPUS, CAMPUS]
 
 
-def _serve(monkeypatch):
+def _serve(monkeypatch, requested: list[str] | None = None):
     pages = {
         "/mostras": "cinusp_mostras.html",
         f"{MOSTRA}/filmes": "cinusp_contra_o_tempo_filmes.html",
@@ -61,8 +61,11 @@ def _serve(monkeypatch):
         f"{MOSTRA}/filme/a_travessia": "cinusp_filme_a_travessia.html",
     }
     monkeypatch.setattr(cinusp.time, "sleep", lambda _: None)
+    monkeypatch.setattr(cinusp, "_last_crawl", None)
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if requested is not None:
+            requested.append(request.url.path)
         name = pages.get(request.url.path)
         return httpx.Response(200, text=_read(name)) if name else httpx.Response(200, text="<html></html>")
 
@@ -91,3 +94,29 @@ def test_sessions_already_past_are_dropped(monkeypatch):
     by_title = {s.raw_title: s for s in campus}
     assert by_title["Dr. Fantástico"].showtimes == [datetime(2026, 10, 2, 19, 0)]
     assert "A Travessia" not in by_title  # its last session was 29/09
+
+
+def test_both_rooms_share_one_crawl(monkeypatch):
+    requested = []
+    _serve(monkeypatch, requested)
+    today = date(2026, 9, 18)
+
+    CinuspScraper(CAMPUS, "cinusp-paulo-emilio", "CinUSP Paulo Emílio").fetch_screenings(today)
+    pages_per_crawl = len(requested)
+    CinuspScraper(MARIA_ANTONIA, "cinusp-maria-antonia", "CinUSP Maria Antônia").fetch_screenings(today)
+
+    assert pages_per_crawl > 0 and len(requested) == pages_per_crawl
+
+
+def test_a_stale_crawl_is_not_reused(monkeypatch):
+    requested = []
+    _serve(monkeypatch, requested)
+    scraper = CinuspScraper(CAMPUS, "cinusp-paulo-emilio", "CinUSP Paulo Emílio")
+
+    scraper.fetch_screenings(date(2026, 9, 18))
+    pages_per_crawl = len(requested)
+    scraper.fetch_screenings(date(2026, 9, 19))  # a new day recrawls
+    monkeypatch.setattr(cinusp, "CRAWL_REUSE_SECONDS", 0)
+    scraper.fetch_screenings(date(2026, 9, 19))  # and so does an old crawl
+
+    assert len(requested) == 3 * pages_per_crawl
