@@ -22,6 +22,9 @@ class Settings:
     tmdb_api_key: str
     whatsapp_access_token: str
     whatsapp_phone_number_id: str
+    # The WhatsApp Business Account the templates live under - only needed to look a template's
+    # approval status up (notifier.template_status), never to send.
+    whatsapp_business_account_id: str
     db_path: Path
     gemini_api_key: str
     # Tried in order: the first is preferred, the rest are fallbacks for when it's overloaded.
@@ -38,6 +41,7 @@ class Settings:
             tmdb_api_key=os.environ.get("TMDB_API_KEY", ""),
             whatsapp_access_token=os.environ.get("WHATSAPP_ACCESS_TOKEN", ""),
             whatsapp_phone_number_id=os.environ.get("WHATSAPP_PHONE_NUMBER_ID", ""),
+            whatsapp_business_account_id=os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", ""),
             db_path=db_path,
             gemini_api_key=os.environ.get("GEMINI_API_KEY", ""),
             gemini_models=tuple(

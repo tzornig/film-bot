@@ -16,12 +16,19 @@ from pathlib import Path
 
 import httpx
 
-from film_bot import listing_cleaner
+from film_bot import digest, listing_cleaner
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
 from film_bot.models import Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
-from film_bot.notifier import NotifierError, send_followed_screening_alert, send_screening_alert
+from film_bot.notifier import (
+    SCREENING_DIGEST_TEMPLATE,
+    NotifierError,
+    send_digest,
+    send_followed_screening_alert,
+    send_screening_alert,
+    template_status,
+)
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cine_marquise import CineMarquiseScraper
@@ -430,6 +437,42 @@ def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, 
     return True
 
 
+def _notify_digest(conn: sqlite3.Connection, matches: list[Match], whatsapp_number: str, dry_run: bool) -> bool:
+    """One message for all of a subscriber's matches this run. Every screening in it is recorded
+    as notified - including any the list had to trim for length - so nothing is sent twice."""
+    subscriber_id = matches[0].subscriber_id
+    film_list = digest.format_film_list(matches)
+    headline = digest.format_headline(matches)
+
+    if dry_run:
+        logger.info("[dry-run] would send subscriber %d a digest (%s): %s", subscriber_id, headline, film_list)
+        return False
+
+    try:
+        wamid = send_digest(whatsapp_number, film_list, headline)
+    except NotifierError as exc:
+        logger.error(
+            "failed to send subscriber %d a digest of screening(s) %s: %s",
+            subscriber_id, [m.screening_id for m in matches], exc,
+        )
+        return False
+    # The wamid is logged for the same reason as in _notify: a 200 means accepted, not delivered.
+    logger.info(
+        "sent subscriber %d a digest (%s): %s (wamid=%s, screenings=%s)",
+        subscriber_id, headline, film_list, wamid, [m.screening_id for m in matches],
+    )
+    for match in matches:
+        _record_notification(conn, match)
+    return True
+
+
+def _by_subscriber(matches: list[Match]) -> list[list[Match]]:
+    groups: dict[int, list[Match]] = {}
+    for match in matches:
+        groups.setdefault(match.subscriber_id, []).append(match)
+    return list(groups.values())
+
+
 def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> PipelineResult:
     """Run one full pipeline pass. `dry_run=True` logs matches instead of sending WhatsApp
     messages or recording them as notified (see plan's manual-dry-run verification step)."""
@@ -456,14 +499,24 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
         matches = find_new_matches(resolved_screenings, match_subscribers, already_notified)
         logger.info("%d new match(es) found across %d screening(s)", len(matches), len(resolved_screenings))
 
+        # The digest replaces the per-film alerts as soon as Meta approves its template: past the
+        # first few marketing messages per person, the rest are dropped silently (2026-09-16/19).
+        # Checked each run, so the switch needs no deploy; until then the per-film alerts go out.
+        use_digest = False
+        if matches:
+            status = template_status(SCREENING_DIGEST_TEMPLATE)
+            use_digest = status == "APPROVED"
+            logger.info("%s template status: %s", SCREENING_DIGEST_TEMPLATE, status)
+
         sent = 0
-        for group in _group_matches(matches):
+        for group in _by_subscriber(matches) if use_digest else _group_matches(matches):
             row = conn.execute(
                 "SELECT whatsapp_number FROM subscribers WHERE id = ?", (group[0].subscriber_id,)
             ).fetchone()
             if row is None:
                 continue
-            if _notify(conn, group, row["whatsapp_number"], dry_run):
+            notify = _notify_digest if use_digest else _notify
+            if notify(conn, group, row["whatsapp_number"], dry_run):
                 sent += 1
 
         return PipelineResult(

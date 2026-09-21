@@ -43,7 +43,8 @@ SCREENING_ALERT_FOLLOWED_TEMPLATE = "screening_alert_followed"
 # has to follow the list, so it carries the count rather than a disclaimer (Thomas cut that line
 # on 2026-09-20). "em cartaz" is there because a trailing "." after the placeholder is NOT enough:
 # submitting "Ao todo: {{2}}." came back as error 2388299 "Variables can't be at the start or end
-# of the template". Submitted 2026-09-20, id 1590226902784956, PENDING.
+# of the template". Submitted 2026-09-20, id 1590226902784956; Meta recategorised it MARKETING
+# while reviewing. The pipeline asks template_status() each run and uses it once APPROVED.
 SCREENING_DIGEST_TEMPLATE = "screening_digest"
 TEMPLATE_LANGUAGE = "pt_BR"
 
@@ -62,6 +63,32 @@ def send_digest(
     return _send_template(
         to_whatsapp_number, SCREENING_DIGEST_TEMPLATE, [film_list, headline], client=client
     )
+
+
+def template_status(template_name: str, client: httpx.Client | None = None) -> str | None:
+    """A template's review status as Meta reports it ("APPROVED", "PENDING", "REJECTED", ...),
+    or None when it can't be looked up (no WABA id configured, network error, unknown name)."""
+    if not settings.whatsapp_access_token or not settings.whatsapp_business_account_id:
+        return None
+    owns_client = client is None
+    client = client or _make_client()
+    try:
+        resp = client.get(
+            f"{GRAPH_API_BASE}/{settings.whatsapp_business_account_id}/message_templates",
+            params={"name": template_name, "fields": "name,status"},
+            headers={"Authorization": f"Bearer {settings.whatsapp_access_token}"},
+        )
+        resp.raise_for_status()
+        # `name` filters by prefix, so pick the exact one.
+        for template in resp.json().get("data", []):
+            if template.get("name") == template_name:
+                return template.get("status")
+        return None
+    except (httpx.HTTPError, ValueError):
+        return None
+    finally:
+        if owns_client:
+            client.close()
 
 
 def _make_client(**kwargs: object) -> httpx.Client:

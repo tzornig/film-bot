@@ -105,3 +105,45 @@ def test_send_screening_alert_raises_on_an_error_response(with_fake_credentials)
             send_screening_alert(
                 "+5511999999999", "Cría cuervos", "Cinemateca Brasileira", "12/09", "https://example.org", client=client
             )
+
+
+def _status_client(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_template_status_reads_the_exact_template_from_the_waba(monkeypatch):
+    monkeypatch.setattr(
+        notifier_module,
+        "settings",
+        dataclasses.replace(
+            notifier_module.settings, whatsapp_access_token="fake-token", whatsapp_business_account_id="999"
+        ),
+    )
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        # `name` is a prefix filter, so a longer name can come back too.
+        data = [{"name": "screening_digest_v2", "status": "PENDING"}, {"name": "screening_digest", "status": "APPROVED"}]
+        return httpx.Response(200, json={"data": data})
+
+    with _status_client(handler) as client:
+        assert notifier_module.template_status("screening_digest", client=client) == "APPROVED"
+    assert "/999/message_templates" in captured["url"]
+
+
+def test_template_status_is_none_when_it_cannot_be_looked_up(monkeypatch):
+    monkeypatch.setattr(
+        notifier_module,
+        "settings",
+        dataclasses.replace(
+            notifier_module.settings, whatsapp_access_token="fake-token", whatsapp_business_account_id="999"
+        ),
+    )
+    with _status_client(lambda request: httpx.Response(500)) as client:
+        assert notifier_module.template_status("screening_digest", client=client) is None
+
+    monkeypatch.setattr(
+        notifier_module, "settings", dataclasses.replace(notifier_module.settings, whatsapp_business_account_id="")
+    )
+    assert notifier_module.template_status("screening_digest") is None

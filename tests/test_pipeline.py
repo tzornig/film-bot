@@ -53,6 +53,13 @@ def no_live_listing_cleaner(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def digest_not_approved(monkeypatch):
+    """The template-status check calls Meta; by default the digest isn't approved yet, so the
+    per-film alerts go out. The digest tests flip this to "APPROVED"."""
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "PENDING")
+
+
+@pytest.fixture(autouse=True)
 def no_live_film_details(monkeypatch):
     """Watchlist film details come from TMDB; tests that need them stub the fetch themselves."""
     monkeypatch.setattr(
@@ -504,3 +511,51 @@ def test_a_failed_tmdb_lookup_is_not_stored(db_path, monkeypatch):
     pipeline_module.run_pipeline(dry_run=True, db_path=db_path)
 
     assert calls == ["Timeout Film", "Timeout Film"]
+
+
+def test_once_the_digest_is_approved_each_subscriber_gets_one_message_for_every_match(
+    db_path, fake_resolve, monkeypatch
+):
+    thomas = _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    _add_followed_watchlist(db_path, thomas, "giulia_lb", tmdb_ids=[331482])
+    screenings = [_screening(start=date(2026, 9, 20)), _screening(start=date(2026, 9, 27))]
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper(screenings)])
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+    digests = []
+    monkeypatch.setattr(pipeline_module, "send_digest", lambda *a, **kw: digests.append(a) or "wamid.d")
+    alerts = []
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: alerts.append(a) or "wamid.1")
+    monkeypatch.setattr(pipeline_module, "send_followed_screening_alert", lambda *a, **kw: alerts.append(a) or "wamid.2")
+
+    first = pipeline_module.run_pipeline(db_path=db_path)
+    second = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert first.notifications_sent == 1
+    assert len(digests) == 1 and alerts == []
+    to, film_list, headline = digests[0]
+    assert to == "+5511999999999"
+    assert "Cría cuervos" in film_list
+    assert headline == "1 filme em 1 cinema"
+    # Both screenings are recorded, so the second run has nothing left to send.
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 2
+    conn.close()
+    assert second.notifications_sent == 0 and len(digests) == 1
+
+
+def test_a_failed_digest_is_not_recorded_so_the_next_run_retries_it(db_path, fake_resolve, monkeypatch):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+
+    def failing_send(*a, **kw):
+        raise NotifierError("boom")
+
+    monkeypatch.setattr(pipeline_module, "send_digest", failing_send)
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.notifications_sent == 0
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 0
+    conn.close()
