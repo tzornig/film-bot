@@ -37,7 +37,7 @@ from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
 from film_bot.scrapers.ims import ImsScraper
-from film_bot.scrapers.relay import RelayedScraper
+from film_bot.scrapers.relay import RELAY_DIR, RelayedScraper
 from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
@@ -46,18 +46,23 @@ from film_bot.watchlist_match import ensure_film_details, load_watchlist_films, 
 
 logger = logging.getLogger(__name__)
 
+def _relayed(scraper: Scraper) -> RelayedScraper:
+    return RelayedScraper(scraper, PROJECT_ROOT / RELAY_DIR / f"{scraper.slug}.json")
+
+
 # Add each new venue scraper here as it's built (see README's venue table for what's left).
 SCRAPERS: list[Scraper] = [
-    # Cloudflare blocks the VPS, so there it reads the copy the Mac uploads (see relay.py).
-    RelayedScraper(CinematecaScraper(), PROJECT_ROOT / "data" / "cinemateca-relay.json"),
+    # These three 403 the VPS's datacenter IP, so there they read the copy the Mac relays daily;
+    # on the Mac (and if a venue ever unblocks the VPS) the live fetch is used instead. relay.py.
+    _relayed(CinematecaScraper()),
     CineSescScraper(),
     # Other Sesc units that screen films now and then, chosen by Thomas on 2026-09-18.
     SescScraper("sesc-consolacao", "Sesc Consolação", "53"),
     SescScraper("sesc-pompeia", "Sesc Pompeia", "61"),
     SescScraper("sesc-avenida-paulista", "Sesc Avenida Paulista", "43"),
     SescScraper("sesc-24-de-maio", "Sesc 24 de Maio", "2"),
-    BelasArtesScraper(),
-    ImsScraper(),
+    _relayed(BelasArtesScraper()),
+    _relayed(ImsScraper()),
     CineMarquiseScraper(),
     # One site, two rooms - each its own venue, so an alert says which (Thomas asked for this).
     CinuspScraper(CAMPUS, "cinusp-paulo-emilio", "CinUSP Paulo Emílio"),

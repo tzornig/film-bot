@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Scrapes Cinemateca from the Mac and uploads it to the VPS (see scripts/relay_cinemateca.py).
+<!-- Scrapes the venues that block the VPS (Cinemateca, Belas Artes, IMS) from the Mac and uploads
+     them to it - see scripts/relay_venues.py.
      Daily at 07:30, before the VPS's 08:00 run; one missed during sleep happens on wake, and the
      VPS then uses it the next day (Cinemateca publishes well ahead, so that rarely costs a session).
      Install: cp to ~/Library/LaunchAgents/ and `launchctl load` it. -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.filmbot.cinemateca-relay</string>
+	<string>com.filmbot.venue-relay</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/opt/anaconda3/envs/film-bot/bin/python3</string>
-		<string>scripts/relay_cinemateca.py</string>
+		<string>scripts/relay_venues.py</string>
 	</array>
 	<key>WorkingDirectory</key>
 	<string>/Users/thomas/code/film-bot</string>
@@ -23,8 +24,8 @@
 		<integer>30</integer>
 	</dict>
 	<key>StandardOutPath</key>
-	<string>/Users/thomas/Library/Logs/film-bot/cinemateca-relay.log</string>
+	<string>/Users/thomas/Library/Logs/film-bot/venue-relay.log</string>
 	<key>StandardErrorPath</key>
-	<string>/Users/thomas/Library/Logs/film-bot/cinemateca-relay.log</string>
+	<string>/Users/thomas/Library/Logs/film-bot/venue-relay.log</string>
 </dict>
 </plist>

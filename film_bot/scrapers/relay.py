@@ -1,10 +1,11 @@
 """A venue scraped somewhere else and handed over as a file.
 
-Cinemateca's Cloudflare blocks the VPS's datacenter IP (403 `cf-mitigated: challenge`, found
-2026-09-17) but not a Brazilian home connection. So the Mac scrapes it whenever it's awake
-(scripts/relay_cinemateca.py) and uploads the result; on the VPS, RelayedScraper tries the venue
-live first and falls back to that file. If Cinemateca ever allows the VPS's IP, the live fetch
-just starts working and the file stops being read - nothing to change.
+Cinemateca, Belas Artes and IMS answer 403 to the VPS's datacenter IP (Cinemateca with
+`cf-mitigated: challenge`, found 2026-09-17; the other two found 2026-09-22) but serve a
+Brazilian home connection normally. So the Mac scrapes them daily (scripts/relay_venues.py) and
+uploads the result; on the VPS, RelayedScraper tries the venue live first and falls back to that
+file. If a venue ever allows the VPS's IP, the live fetch just starts working and the file stops
+being read - nothing to change.
 """
 
 from __future__ import annotations
@@ -27,6 +28,13 @@ logger = logging.getLogger(__name__)
 MAX_AGE = timedelta(days=7)
 
 _DATE_FIELDS = {"run_start_date", "run_end_date"}
+
+RELAY_DIR = "data/relay"
+
+
+def remote_path_for(slug: str) -> str:
+    """Where scripts/relay_venues.py uploads a venue, and RelayedScraper reads it on the VPS."""
+    return f"/opt/film-bot/{RELAY_DIR}/{slug}.json"
 
 
 def to_json(screenings: list[RawScreening], fetched_at: datetime | None = None) -> str:
