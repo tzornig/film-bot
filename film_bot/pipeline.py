@@ -17,6 +17,7 @@ from pathlib import Path
 import httpx
 
 from film_bot import digest, listing_cleaner
+from film_bot.config import PROJECT_ROOT
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
@@ -36,6 +37,7 @@ from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
 from film_bot.scrapers.ims import ImsScraper
+from film_bot.scrapers.relay import RelayedScraper
 from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
@@ -46,7 +48,8 @@ logger = logging.getLogger(__name__)
 
 # Add each new venue scraper here as it's built (see README's venue table for what's left).
 SCRAPERS: list[Scraper] = [
-    CinematecaScraper(),
+    # Cloudflare blocks the VPS, so there it reads the copy the Mac uploads (see relay.py).
+    RelayedScraper(CinematecaScraper(), PROJECT_ROOT / "data" / "cinemateca-relay.json"),
     CineSescScraper(),
     # Other Sesc units that screen films now and then, chosen by Thomas on 2026-09-18.
     SescScraper("sesc-consolacao", "Sesc Consolação", "53"),

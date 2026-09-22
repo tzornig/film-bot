@@ -1,0 +1,10 @@
+[Unit]
+Description=Run film-bot once a day
+
+[Timer]
+OnCalendar=*-*-* 08:00:00
+# Fire on boot if the machine was down when the run was due.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
