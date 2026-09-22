@@ -1,7 +1,7 @@
 """Scrape Cinemateca from here and upload it to the VPS, which Cinemateca's Cloudflare blocks.
 
-Runs on the Mac under a LaunchAgent (deploy/com.filmbot.cinemateca-relay.plist) whenever it's
-awake; the VPS pipeline reads the file - see film_bot/scrapers/relay.py.
+Runs on the Mac under a LaunchAgent (deploy/com.filmbot.cinemateca-relay.plist) daily at
+07:30; the VPS pipeline reads the file - see film_bot/scrapers/relay.py.
 
 Run with: python scripts/relay_cinemateca.py [--host root@62.238.18.100]
 """
