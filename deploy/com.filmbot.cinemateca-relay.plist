@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Scrapes Cinemateca from the Mac and uploads it to the VPS (see scripts/relay_cinemateca.py).
-     Every 6 hours while awake, and at login; a run missed during sleep happens on wake.
+     Daily at 07:30, before the VPS's 08:00 run; one missed during sleep happens on wake, and the
+     VPS then uses it the next day (Cinemateca publishes well ahead, so that rarely costs a session).
      Install: cp to ~/Library/LaunchAgents/ and `launchctl load` it. -->
 <plist version="1.0">
 <dict>
@@ -14,10 +15,13 @@
 	</array>
 	<key>WorkingDirectory</key>
 	<string>/Users/thomas/code/film-bot</string>
-	<key>StartInterval</key>
-	<integer>21600</integer>
-	<key>RunAtLoad</key>
-	<true/>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>7</integer>
+		<key>Minute</key>
+		<integer>30</integer>
+	</dict>
 	<key>StandardOutPath</key>
 	<string>/Users/thomas/Library/Logs/film-bot/cinemateca-relay.log</string>
 	<key>StandardErrorPath</key>
