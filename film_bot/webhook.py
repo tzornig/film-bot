@@ -1,0 +1,202 @@
+"""Receives WhatsApp's webhook: the delivery status of every message the bot sends.
+
+A 200 from /messages only means Meta *accepted* a message. Whether it was then delivered, read
+or dropped (e.g. 131049, the per-person marketing limit that silently ate Thomas's digests from
+2026-10-04) is reported nowhere but here, and WhatsApp has no API to ask after the fact - so
+every status is stored in message_statuses as it arrives. scripts/message_status.py reads it.
+
+Runs on the VPS behind Caddy, which terminates HTTPS (deploy/Caddyfile,
+deploy/film-bot-webhook.service). Plain standard library: a few requests a day need no framework.
+
+Run with: python -m film_bot.webhook [--port 8787]
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import logging
+import sqlite3
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from film_bot.config import settings
+from film_bot.db import init_db
+
+logger = logging.getLogger(__name__)
+
+WEBHOOK_PATH = "/whatsapp/webhook"
+DEFAULT_PORT = 8787
+# The pipeline can hold the DB's write lock for a while mid-run. Past this, answer 503 and let
+# Meta retry (it does, with backoff, for days) rather than lose the status.
+DB_TIMEOUT_SECONDS = 30
+MAX_BODY_BYTES = 1_000_000
+
+
+def verify_challenge(params: dict[str, list[str]], verify_token: str) -> str | None:
+    """The challenge to echo back when Meta registers the URL, or None if the token is wrong."""
+    if not verify_token:
+        return None
+    if params.get("hub.mode", [""])[0] != "subscribe":
+        return None
+    if not hmac.compare_digest(params.get("hub.verify_token", [""])[0], verify_token):
+        return None
+    return params.get("hub.challenge", [""])[0] or None
+
+
+def signature_is_valid(body: bytes, header: str | None, app_secret: str) -> bool:
+    """Meta signs each POST with the app secret (X-Hub-Signature-256: sha256=<hex HMAC>)."""
+    if not app_secret or not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+
+
+def extract_statuses(payload: dict) -> list[dict]:
+    """Every status object in a webhook payload (one POST can batch several)."""
+    return [
+        status
+        for entry in payload.get("entry", [])
+        for change in entry.get("changes", [])
+        for status in change.get("value", {}).get("statuses", [])
+    ]
+
+
+def _inbound_messages(payload: dict) -> list[dict]:
+    return [
+        message
+        for entry in payload.get("entry", [])
+        for change in entry.get("changes", [])
+        for message in change.get("value", {}).get("messages", [])
+    ]
+
+
+def store_statuses(conn: sqlite3.Connection, statuses: list[dict]) -> None:
+    for status in statuses:
+        # A failed status carries a list of errors; the first is the reason.
+        error = (status.get("errors") or [{}])[0]
+        timestamp = status.get("timestamp")
+        status_at = (
+            datetime.fromtimestamp(int(timestamp), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            if timestamp
+            else None
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO message_statuses (wamid, status, recipient, status_at, error_code, "
+            "error_title, error_details, pricing_category, raw) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                status.get("id", ""),
+                status.get("status", ""),
+                status.get("recipient_id"),
+                status_at,
+                error.get("code"),
+                error.get("title"),
+                (error.get("error_data") or {}).get("details") or error.get("message"),
+                (status.get("pricing") or {}).get("category"),
+                json.dumps(status, ensure_ascii=False),
+            ),
+        )
+        logger.info(
+            "status %s for %s%s",
+            status.get("status"),
+            status.get("id"),
+            f" (error {error.get('code')}: {error.get('title')})" if error.get("code") else "",
+        )
+
+
+def handle_payload(payload: dict, db_path: Path) -> None:
+    statuses = extract_statuses(payload)
+    for message in _inbound_messages(payload):
+        # Only that someone wrote, not what: an inbound message opens a 24-hour window in which
+        # marketing limits don't apply, which matters when reading the statuses around it.
+        logger.info("inbound %s message from %s", message.get("type"), message.get("from"))
+    if not statuses:
+        return
+    conn = sqlite3.connect(db_path, timeout=DB_TIMEOUT_SECONDS)
+    try:
+        store_statuses(conn, statuses)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class WebhookHandler(BaseHTTPRequestHandler):
+    db_path: Path = settings.db_path
+
+    def do_GET(self) -> None:
+        url = urlsplit(self.path)
+        if url.path != WEBHOOK_PATH:
+            self._reply(404)
+            return
+        challenge = verify_challenge(parse_qs(url.query), settings.whatsapp_webhook_verify_token)
+        if challenge is None:
+            logger.warning("webhook verification refused")
+            self._reply(403)
+            return
+        logger.info("webhook verified by Meta")
+        self._reply(200, challenge)
+
+    def do_POST(self) -> None:
+        if urlsplit(self.path).path != WEBHOOK_PATH:
+            self._reply(404)
+            return
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY_BYTES:
+            self._reply(413)
+            return
+        body = self.rfile.read(length)
+        if not signature_is_valid(body, self.headers.get("X-Hub-Signature-256"), settings.whatsapp_app_secret):
+            logger.warning("webhook POST with a bad or missing signature, ignored")
+            self._reply(401)
+            return
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            self._reply(400)
+            return
+        try:
+            handle_payload(payload, self.db_path)
+        except sqlite3.OperationalError:
+            logger.exception("could not store webhook statuses, asking Meta to retry")
+            self._reply(503)
+            return
+        self._reply(200)
+
+    def _reply(self, code: int, body: str = "") -> None:
+        data = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Route the per-request access log through logging instead of bare stderr.
+        logger.debug("%s - %s", self.address_string(), format % args)
+
+
+def make_server(port: int, db_path: Path | None = None, host: str = "127.0.0.1") -> ThreadingHTTPServer:
+    path = db_path or settings.db_path
+    init_db(path)
+    handler = type("BoundWebhookHandler", (WebhookHandler,), {"db_path": path})
+    return ThreadingHTTPServer((host, port), handler)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="WhatsApp delivery-status webhook")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if not settings.whatsapp_app_secret or not settings.whatsapp_webhook_verify_token:
+        raise SystemExit("WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN must be set - see .env.example")
+    server = make_server(args.port)
+    logger.info("listening on 127.0.0.1:%d%s", args.port, WEBHOOK_PATH)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

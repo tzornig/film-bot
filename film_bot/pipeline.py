@@ -23,6 +23,8 @@ from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
 from film_bot.models import Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
 from film_bot.notifier import (
+    SCREENING_ALERT_FOLLOWED_TEMPLATE,
+    SCREENING_ALERT_TEMPLATE,
     SCREENING_DIGEST_TEMPLATE,
     NotifierError,
     send_digest,
@@ -396,6 +398,17 @@ def _record_notification(conn: sqlite3.Connection, match: Match) -> None:
     conn.commit()
 
 
+def _record_sent_message(
+    conn: sqlite3.Connection, wamid: str, subscriber_id: int, template: str, summary: str
+) -> None:
+    """Keep the wamid so the delivery status the webhook receives later can be tied to this send."""
+    conn.execute(
+        "INSERT OR IGNORE INTO sent_messages (wamid, subscriber_id, template, summary) VALUES (?, ?, ?, ?)",
+        (wamid, subscriber_id, template, summary),
+    )
+    conn.commit()
+
+
 def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, dry_run: bool) -> bool:
     representative = group[0]
     date_summary = _join_date_summaries([_format_date_summary(m.run_start_date, m.run_end_date, m.showtimes) for m in group])
@@ -433,6 +446,13 @@ def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, 
             representative.subscriber_id, representative.film_title, representative.venue_name,
             date_summary, wamid, [m.screening_id for m in group],
         )
+        _record_sent_message(
+            conn,
+            wamid,
+            representative.subscriber_id,
+            SCREENING_ALERT_TEMPLATE if representative.is_own_watchlist else SCREENING_ALERT_FOLLOWED_TEMPLATE,
+            f"{representative.film_title} at {representative.venue_name}, {date_summary}",
+        )
     except NotifierError as exc:
         logger.error(
             "failed to notify subscriber %d about screening(s) %s: %s",
@@ -469,6 +489,7 @@ def _notify_digest(conn: sqlite3.Connection, matches: list[Match], whatsapp_numb
         "sent subscriber %d a digest (%s): %s (wamid=%s, screenings=%s)",
         subscriber_id, headline, film_list, wamid, [m.screening_id for m in matches],
     )
+    _record_sent_message(conn, wamid, subscriber_id, SCREENING_DIGEST_TEMPLATE, film_list)
     for match in matches:
         _record_notification(conn, match)
     return True

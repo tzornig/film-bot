@@ -8,7 +8,10 @@ HOST="${1:-root@62.238.18.100}"
 # Only files git tracks, so nothing local (.env, data/, caches) can ride along.
 git ls-files -z | rsync -rlptz --from0 --files-from=- ./ "$HOST:/opt/film-bot/"
 ssh "$HOST" 'chown -R filmbot:filmbot /opt/film-bot &&
-  cp /opt/film-bot/deploy/film-bot.service /opt/film-bot/deploy/film-bot.timer /etc/systemd/system/ &&
+  cp /opt/film-bot/deploy/film-bot.service /opt/film-bot/deploy/film-bot.timer \
+     /opt/film-bot/deploy/film-bot-webhook.service /etc/systemd/system/ &&
   systemctl daemon-reload &&
-  sudo -u filmbot /opt/film-bot/.venv/bin/pip install -q -e "/opt/film-bot[dev]"'
+  sudo -u filmbot /opt/film-bot/.venv/bin/pip install -q -e "/opt/film-bot[dev]" &&
+  systemctl try-restart film-bot-webhook.service &&
+  if [ -d /etc/caddy ]; then cp /opt/film-bot/deploy/Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy; fi'
 echo "synced to $HOST"

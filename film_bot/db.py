@@ -99,6 +99,35 @@ CREATE TABLE IF NOT EXISTS notifications_sent (
     PRIMARY KEY (subscriber_id, screening_id)
 );
 
+-- Every WhatsApp message the pipeline sends, keyed by the id Meta hands back (the wamid), so a
+-- delivery status arriving later by webhook can be tied to who it went to and what it said.
+CREATE TABLE IF NOT EXISTS sent_messages (
+    wamid TEXT PRIMARY KEY,
+    subscriber_id INTEGER REFERENCES subscribers(id) ON DELETE SET NULL,
+    template TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Status updates Meta posts to the webhook (sent, delivered, read, failed), one row per update.
+-- A 200 from /messages only means accepted: a drop such as 131049 (the per-person marketing
+-- limit) shows up nowhere but here. Not keyed to sent_messages, so manual sends are kept too.
+CREATE TABLE IF NOT EXISTS message_statuses (
+    id INTEGER PRIMARY KEY,
+    wamid TEXT NOT NULL,
+    status TEXT NOT NULL,
+    recipient TEXT,
+    status_at TEXT,                 -- when Meta says it happened, UTC
+    error_code INTEGER,
+    error_title TEXT,
+    error_details TEXT,
+    pricing_category TEXT,
+    raw TEXT NOT NULL,              -- the status object exactly as Meta sent it
+    received_at TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Meta retries a webhook it thinks failed, so the same update can arrive twice.
+    UNIQUE (wamid, status, status_at)
+);
+
 -- What a watchlist film is called and who directed it, per TMDB, so a screening TMDB search
 -- couldn't place can still be matched against the (small, known) set of films people actually
 -- want to see - see watchlist_match.py. Both hold normalized text (tmdb.normalize_title):

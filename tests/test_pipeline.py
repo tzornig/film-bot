@@ -539,6 +539,10 @@ def test_once_the_digest_is_approved_each_subscriber_gets_one_message_for_every_
     # Both screenings are recorded, so the second run has nothing left to send.
     conn = sqlite3.connect(db_path)
     assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 2
+    # The wamid is kept so the webhook's delivery status can be tied back to this send.
+    assert conn.execute("SELECT wamid, subscriber_id, template FROM sent_messages").fetchall() == [
+        ("wamid.d", thomas, "screening_digest")
+    ]
     conn.close()
     assert second.notifications_sent == 0 and len(digests) == 1
 

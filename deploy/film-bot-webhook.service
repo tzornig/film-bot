@@ -1,0 +1,23 @@
+[Unit]
+Description=film-bot: receive WhatsApp delivery statuses (webhook, behind Caddy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=filmbot
+Group=filmbot
+WorkingDirectory=/opt/film-bot
+# Listens on 127.0.0.1 only; Caddy terminates HTTPS and proxies to it (deploy/Caddyfile).
+ExecStart=/opt/film-bot/.venv/bin/python -m film_bot.webhook --port 8787
+Restart=always
+RestartSec=5
+
+# The DB and .env hold real phone numbers and a permanent WhatsApp token.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/film-bot/data
+
+[Install]
+WantedBy=multi-user.target

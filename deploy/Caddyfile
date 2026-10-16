@@ -1,0 +1,11 @@
+# Caddy on the VPS: HTTPS for the WhatsApp status webhook (film_bot/webhook.py). Caddy gets and
+# renews the certificate itself; port 80 must stay open for that. Installed to /etc/caddy by
+# deploy/sync_vps.sh. filmbot-sp.duckdns.org is a free DuckDNS name pointing at 62.238.18.100.
+filmbot-sp.duckdns.org {
+	handle /whatsapp/webhook {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		respond 404
+	}
+}

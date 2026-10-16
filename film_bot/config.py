@@ -25,6 +25,10 @@ class Settings:
     # The WhatsApp Business Account the templates live under - only needed to look a template's
     # approval status up (notifier.template_status), never to send.
     whatsapp_business_account_id: str
+    # Only the webhook (film_bot/webhook.py) uses these two: the app secret signs every POST Meta
+    # sends it, and the verify token is the shared word Meta echoes when the URL is registered.
+    whatsapp_app_secret: str
+    whatsapp_webhook_verify_token: str
     db_path: Path
     gemini_api_key: str
     # Tried in order: the first is preferred, the rest are fallbacks for when it's overloaded.
@@ -42,6 +46,8 @@ class Settings:
             whatsapp_access_token=os.environ.get("WHATSAPP_ACCESS_TOKEN", ""),
             whatsapp_phone_number_id=os.environ.get("WHATSAPP_PHONE_NUMBER_ID", ""),
             whatsapp_business_account_id=os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", ""),
+            whatsapp_app_secret=os.environ.get("WHATSAPP_APP_SECRET", ""),
+            whatsapp_webhook_verify_token=os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", ""),
             db_path=db_path,
             gemini_api_key=os.environ.get("GEMINI_API_KEY", ""),
             gemini_models=tuple(
