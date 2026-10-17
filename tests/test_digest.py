@@ -153,3 +153,38 @@ def test_a_film_on_two_followed_lists_names_both():
     line = digest.format_film_list([_match(own=False, owner="Giulia", also_on=["Ana"])], TODAY)
 
     assert "lista de Giulia e a de Ana" in line
+
+
+def test_as_text_each_cinema_gets_a_heading_and_each_film_a_line():
+    matches = [
+        _match(),
+        _match(listing_title="Limite", film_title="Limite", own=False, start=date(2026, 9, 21),
+               showtimes=(datetime(2026, 9, 21, 20, 0),), tmdb_id=2),
+        _match(listing_title="E a vida continua", film_title="Life, and Nothing More…", venue="IMS Paulista",
+               showtimes=(datetime(2026, 9, 20, 18, 0),), tmdb_id=3),
+    ]
+
+    text = digest.format_text(matches, "Filmes", TODAY)
+
+    assert text == (
+        "Filmes (3 filmes em 2 cinemas):\n\n"
+        "*CineSesc*\n"
+        "• *Um Cão Andaluz* (Un Chien Andalou) - sua lista - amanhã 17h\n"
+        "• *Limite* - lista de Giulia - seg 21/09 20h\n\n"
+        "*IMS Paulista*\n"
+        "• *E a vida continua* (Life, and Nothing More…) - sua lista - amanhã 18h"
+    )
+
+
+def test_an_over_long_text_drops_the_furthest_out_films_and_says_how_many():
+    matches = [
+        _match(listing_title=f"Filme {i:03d} " + "x" * 60, film_title=f"Filme {i:03d} " + "x" * 60,
+               venue=f"Cinema {i:03d}", start=date(2026, 9, 20), tmdb_id=i)
+        for i in range(80)
+    ]
+
+    text = digest.format_text(matches, "Filmes", TODAY)
+
+    assert len(text) <= digest.MAX_TEXT_CHARS
+    assert text.endswith(" filme(s)")
+    assert "*Cinema 000*" in text and "*Cinema 079*" not in text

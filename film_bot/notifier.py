@@ -1,8 +1,9 @@
 """Sending WhatsApp notifications via Meta's Cloud API.
 
-Since we message a subscriber first (they never message us), WhatsApp requires an approved
-message *template* rather than free-form text — see send_screening_alert. Template approval
-happens once in the Meta dashboard (Business Settings > Message templates), not per message.
+When we message a subscriber first, WhatsApp requires an approved message *template* rather than
+free-form text — see send_screening_alert. Template approval happens once in the Meta dashboard
+(Business Settings > Message templates), not per message. Free-form text (send_text) is only
+allowed within 24 hours of the subscriber's own last message to the bot.
 """
 
 from __future__ import annotations
@@ -46,6 +47,19 @@ SCREENING_ALERT_FOLLOWED_TEMPLATE = "screening_alert_followed"
 # of the template". Submitted 2026-09-20, id 1590226902784956; Meta recategorised it MARKETING
 # while reviewing. The pipeline asks template_status() each run and uses it once APPROVED.
 SCREENING_DIGEST_TEMPLATE = "screening_digest"
+# The same digest, reworded as the alert the subscriber signed up for, so it can pass as UTILITY:
+# Meta relabelled all three templates above MARKETING, and the per-person marketing limit has
+# dropped every digest to Thomas since 2026-10-04 (131049, confirmed by webhook 2026-10-17).
+# Same placeholders as screening_digest. Submitted 2026-10-17 as UTILITY, id 1407771881525956:
+#   "Alerta da sua assinatura de filmes: os filmes abaixo, das listas do Letterboxd que você
+#   cadastrou, foram encontrados na programação de cinemas de São Paulo.
+#
+#   {{1}}
+#
+#   Esta atualização tem {{2}}. Você recebe este alerta porque pediu para ser avisado quando um
+#   filme das suas listas entrasse em cartaz."
+# Only worth using while Meta keeps it UTILITY - see pipeline._digest_template.
+WATCHLIST_ALERT_TEMPLATE = "watchlist_alert"
 TEMPLATE_LANGUAGE = "pt_BR"
 
 
@@ -58,16 +72,25 @@ def send_digest(
     film_list: str,
     headline: str,
     client: httpx.Client | None = None,
+    template: str = SCREENING_DIGEST_TEMPLATE,
 ) -> str:
-    """Send one run's whole list of films as a single message. Returns the wamid Meta assigns."""
-    return _send_template(
-        to_whatsapp_number, SCREENING_DIGEST_TEMPLATE, [film_list, headline], client=client
+    """Send one run's whole list of films as a single message, with screening_digest or
+    watchlist_alert (same placeholders). Returns the wamid Meta assigns."""
+    return _send_template(to_whatsapp_number, template, [film_list, headline], client=client)
+
+
+def send_text(to_whatsapp_number: str, body: str, client: httpx.Client | None = None) -> str:
+    """Send free-form text. WhatsApp only delivers it within 24 hours of the recipient's last
+    message to the bot; outside that, Meta still answers 200 and the failure (131047) arrives
+    later by webhook - so the caller has to know the window is open. Returns the wamid."""
+    return _send(
+        to_whatsapp_number, {"type": "text", "text": {"body": body, "preview_url": False}}, client=client
     )
 
 
-def template_status(template_name: str, client: httpx.Client | None = None) -> str | None:
-    """A template's review status as Meta reports it ("APPROVED", "PENDING", "REJECTED", ...),
-    or None when it can't be looked up (no WABA id configured, network error, unknown name)."""
+def template_review(template_name: str, client: httpx.Client | None = None) -> tuple[str, str] | None:
+    """A template's (status, category) as Meta reports them - ("APPROVED", "MARKETING") - or None
+    when it can't be looked up (no WABA id configured, network error, unknown name)."""
     if not settings.whatsapp_access_token or not settings.whatsapp_business_account_id:
         return None
     owns_client = client is None
@@ -75,20 +98,27 @@ def template_status(template_name: str, client: httpx.Client | None = None) -> s
     try:
         resp = client.get(
             f"{GRAPH_API_BASE}/{settings.whatsapp_business_account_id}/message_templates",
-            params={"name": template_name, "fields": "name,status"},
+            params={"name": template_name, "fields": "name,status,category"},
             headers={"Authorization": f"Bearer {settings.whatsapp_access_token}"},
         )
         resp.raise_for_status()
         # `name` filters by prefix, so pick the exact one.
         for template in resp.json().get("data", []):
             if template.get("name") == template_name:
-                return template.get("status")
+                return template.get("status"), template.get("category")
         return None
     except (httpx.HTTPError, ValueError):
         return None
     finally:
         if owns_client:
             client.close()
+
+
+def template_status(template_name: str, client: httpx.Client | None = None) -> str | None:
+    """A template's review status as Meta reports it ("APPROVED", "PENDING", "REJECTED", ...),
+    or None when it can't be looked up."""
+    review = template_review(template_name, client=client)
+    return review[0] if review else None
 
 
 def _make_client(**kwargs: object) -> httpx.Client:
@@ -101,6 +131,23 @@ def _send_template(
     body_params: list[str],
     client: httpx.Client | None = None,
 ) -> str:
+    message = {
+        "type": "template",
+        "template": {
+            "name": template_name,
+            "language": {"code": TEMPLATE_LANGUAGE},
+            "components": [
+                {
+                    "type": "body",
+                    "parameters": [{"type": "text", "text": p} for p in body_params],
+                }
+            ],
+        },
+    }
+    return _send(to_whatsapp_number, message, client=client)
+
+
+def _send(to_whatsapp_number: str, message: dict, client: httpx.Client | None = None) -> str:
     if not settings.whatsapp_access_token or not settings.whatsapp_phone_number_id:
         raise NotifierError("WHATSAPP_ACCESS_TOKEN / WHATSAPP_PHONE_NUMBER_ID not set - see .env.example")
 
@@ -108,21 +155,7 @@ def _send_template(
     client = client or _make_client()
     try:
         url = f"{GRAPH_API_BASE}/{settings.whatsapp_phone_number_id}/messages"
-        payload = {
-            "messaging_product": "whatsapp",
-            "to": to_whatsapp_number,
-            "type": "template",
-            "template": {
-                "name": template_name,
-                "language": {"code": TEMPLATE_LANGUAGE},
-                "components": [
-                    {
-                        "type": "body",
-                        "parameters": [{"type": "text", "text": p} for p in body_params],
-                    }
-                ],
-            },
-        }
+        payload = {"messaging_product": "whatsapp", "to": to_whatsapp_number, **message}
         resp = client.post(
             url,
             headers={"Authorization": f"Bearer {settings.whatsapp_access_token}"},

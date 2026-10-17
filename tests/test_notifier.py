@@ -147,3 +147,48 @@ def test_template_status_is_none_when_it_cannot_be_looked_up(monkeypatch):
         notifier_module, "settings", dataclasses.replace(notifier_module.settings, whatsapp_business_account_id="")
     )
     assert notifier_module.template_status("screening_digest") is None
+
+
+def test_template_review_gives_status_and_category(monkeypatch):
+    monkeypatch.setattr(
+        notifier_module,
+        "settings",
+        dataclasses.replace(
+            notifier_module.settings, whatsapp_access_token="fake-token", whatsapp_business_account_id="999"
+        ),
+    )
+    data = [{"name": "watchlist_alert", "status": "APPROVED", "category": "MARKETING"}]
+    with _status_client(lambda request: httpx.Response(200, json={"data": data})) as client:
+        assert notifier_module.template_review("watchlist_alert", client=client) == ("APPROVED", "MARKETING")
+
+
+def test_send_text_posts_free_form_text_with_line_breaks(with_fake_credentials):
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"messages": [{"id": "wamid.txt"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert notifier_module.send_text("+5511988887777", "Filmes:\n\n*CineSesc*", client=client) == "wamid.txt"
+
+    assert captured["body"] == {
+        "messaging_product": "whatsapp",
+        "to": "+5511988887777",
+        "type": "text",
+        "text": {"body": "Filmes:\n\n*CineSesc*", "preview_url": False},
+    }
+
+
+def test_send_digest_can_use_the_utility_template(with_fake_credentials):
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"messages": [{"id": "wamid.d"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        notifier_module.send_digest("+5511988887777", "list", "1 filme em 1 cinema", client=client, template="watchlist_alert")
+
+    assert captured["body"]["template"]["name"] == "watchlist_alert"
+    assert [p["text"] for p in captured["body"]["template"]["components"][0]["parameters"]] == ["list", "1 filme em 1 cinema"]

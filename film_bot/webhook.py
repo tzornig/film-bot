@@ -1,9 +1,13 @@
-"""Receives WhatsApp's webhook: the delivery status of every message the bot sends.
+"""Receives WhatsApp's webhook: the delivery status of every message the bot sends, and the
+messages subscribers send it.
 
 A 200 from /messages only means Meta *accepted* a message. Whether it was then delivered, read
 or dropped (e.g. 131049, the per-person marketing limit that silently ate Thomas's digests from
 2026-10-04) is reported nowhere but here, and WhatsApp has no API to ask after the fact - so
 every status is stored in message_statuses as it arrives. scripts/message_status.py reads it.
+
+A subscriber's message is stored (who and when, not what - inbound_messages) and answered with
+their current matches (reply.py), in the background so Meta gets its 200 straight away.
 
 Runs on the VPS behind Caddy, which terminates HTTPS (deploy/Caddyfile,
 deploy/film-bot-webhook.service). Plain standard library: a few requests a day need no framework.
@@ -19,13 +23,17 @@ import hmac
 import json
 import logging
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
+from film_bot import reply
 from film_bot.config import settings
 from film_bot.db import init_db
+from film_bot.logs import setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +43,8 @@ DEFAULT_PORT = 8787
 # Meta retry (it does, with backoff, for days) rather than lose the status.
 DB_TIMEOUT_SECONDS = 30
 MAX_BODY_BYTES = 1_000_000
+# Only a written message gets an answer - not a reaction to one of ours, a sticker or a photo.
+ANSWERED_TYPES = ("text",)
 
 
 def verify_challenge(params: dict[str, list[str]], verify_token: str) -> str | None:
@@ -108,24 +118,62 @@ def store_statuses(conn: sqlite3.Connection, statuses: list[dict]) -> None:
         )
 
 
-def handle_payload(payload: dict, db_path: Path) -> None:
-    statuses = extract_statuses(payload)
-    for message in _inbound_messages(payload):
-        # Only that someone wrote, not what: an inbound message opens a 24-hour window in which
-        # marketing limits don't apply, which matters when reading the statuses around it.
+def store_inbound(conn: sqlite3.Connection, messages: list[dict]) -> list[dict]:
+    """Record who wrote and when - never what. Returns the messages not seen before (Meta retries
+    a webhook it thinks failed, and a retry mustn't be answered twice)."""
+    new = []
+    for message in messages:
+        timestamp = message.get("timestamp")
+        sent_at = datetime.fromtimestamp(int(timestamp), timezone.utc) if timestamp else datetime.now(timezone.utc)
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO inbound_messages (message_id, from_number, type, sent_at) VALUES (?, ?, ?, ?)",
+            (message.get("id", ""), message.get("from", ""), message.get("type"), sent_at.strftime("%Y-%m-%d %H:%M:%S")),
+        )
         logger.info("inbound %s message from %s", message.get("type"), message.get("from"))
-    if not statuses:
+        if cursor.rowcount:
+            new.append(message)
+    return new
+
+
+def handle_payload(payload: dict, db_path: Path, on_inbound: Callable[[str], None] | None = None) -> None:
+    """Store a POST's statuses and inbound messages, then hand each new written message's sender
+    to `on_inbound` - once stored, so the reply sees its window as open."""
+    statuses = extract_statuses(payload)
+    messages = _inbound_messages(payload)
+    if not statuses and not messages:
         return
     conn = sqlite3.connect(db_path, timeout=DB_TIMEOUT_SECONDS)
     try:
         store_statuses(conn, statuses)
+        new_messages = store_inbound(conn, messages)
         conn.commit()
     finally:
         conn.close()
+    if on_inbound:
+        for message in new_messages:
+            if message.get("type") in ANSWERED_TYPES and message.get("from"):
+                on_inbound(message["from"])
+
+
+def reply_in_background(db_path: Path) -> Callable[[str], None]:
+    """Answer a subscriber on its own thread: sending takes a few seconds, and Meta wants its
+    200 sooner than that or it retries."""
+
+    def answer(from_number: str) -> None:
+        try:
+            reply.reply_to_inbound(db_path, from_number)
+        except Exception:
+            logger.exception("answering an inbound message failed")
+
+    def start(from_number: str) -> None:
+        threading.Thread(target=answer, args=(from_number,), daemon=True).start()
+
+    return start
 
 
 class WebhookHandler(BaseHTTPRequestHandler):
     db_path: Path = settings.db_path
+    on_inbound: Callable[[str], None] | None = None
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
@@ -159,7 +207,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
             self._reply(400)
             return
         try:
-            handle_payload(payload, self.db_path)
+            handle_payload(payload, self.db_path, self.on_inbound)
         except sqlite3.OperationalError:
             logger.exception("could not store webhook statuses, asking Meta to retry")
             self._reply(503)
@@ -179,10 +227,22 @@ class WebhookHandler(BaseHTTPRequestHandler):
         logger.debug("%s - %s", self.address_string(), format % args)
 
 
-def make_server(port: int, db_path: Path | None = None, host: str = "127.0.0.1") -> ThreadingHTTPServer:
+def make_server(
+    port: int,
+    db_path: Path | None = None,
+    host: str = "127.0.0.1",
+    on_inbound: Callable[[str], None] | None = None,
+) -> ThreadingHTTPServer:
+    """`on_inbound` gets the sender of each new written message; by default they're answered
+    with their current matches (reply.py)."""
     path = db_path or settings.db_path
     init_db(path)
-    handler = type("BoundWebhookHandler", (WebhookHandler,), {"db_path": path})
+    # staticmethod: a plain function as a class attribute would be bound as a method.
+    handler = type(
+        "BoundWebhookHandler",
+        (WebhookHandler,),
+        {"db_path": path, "on_inbound": staticmethod(on_inbound or reply_in_background(path))},
+    )
     return ThreadingHTTPServer((host, port), handler)
 
 
@@ -190,7 +250,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="WhatsApp delivery-status webhook")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup_logging()
     if not settings.whatsapp_app_secret or not settings.whatsapp_webhook_verify_token:
         raise SystemExit("WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN must be set - see .env.example")
     server = make_server(args.port)

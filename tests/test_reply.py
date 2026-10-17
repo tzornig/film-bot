@@ -1,0 +1,143 @@
+"""Tests for answering a subscriber who texts the bot (reply.py), on a real temp-file SQLite DB."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date, datetime
+
+import pytest
+
+import film_bot.reply as reply_module
+from film_bot.db import init_db
+from film_bot.notifier import NotifierError
+
+TODAY = date(2026, 10, 17)
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    path = tmp_path / "film_bot.sqlite3"
+    init_db(path)
+    return path
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    texts = []
+    monkeypatch.setattr(reply_module, "send_text", lambda to, body: texts.append((to, body)) or f"wamid.r{len(texts)}")
+    return texts
+
+
+def _db(db_path):
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _seed(db_path):
+    """Thomas, with Cría cuervos on his own list; a CineSesc venue."""
+    conn = _db(db_path)
+    conn.execute("INSERT INTO subscribers (id, whatsapp_number, display_name) VALUES (1, '+5511988887777', 'Thomas')")
+    conn.execute("INSERT INTO watchlist_subscriptions (id, subscriber_id, letterboxd_username, is_own) VALUES (1, 1, 'tzornig', 1)")
+    conn.execute("INSERT INTO films (id, tmdb_id, canonical_title) VALUES (1, 331482, 'Cría cuervos'), (2, 999, 'Not Listed')")
+    conn.execute("INSERT INTO watchlist_films (watchlist_subscription_id, film_id) VALUES (1, 1)")
+    conn.execute("INSERT INTO venues (id, slug, name) VALUES (1, 'cinesesc', 'CineSesc'), (2, 'ims-paulista', 'IMS Paulista')")
+    conn.commit()
+    conn.close()
+
+
+def _screening(db_path, id_, film_id, start, end, showtimes, venue_id=1, title="Cría cuervos"):
+    conn = _db(db_path)
+    conn.execute(
+        "INSERT INTO screenings (id, venue_id, film_id, raw_title, run_start_date, run_end_date, showtimes, dedup_key) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (id_, venue_id, film_id, title, start, end, json.dumps(showtimes), f"key-{id_}"),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_a_subscriber_gets_their_upcoming_matches_and_they_count_as_notified(db_path, sent):
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-20", "2026-10-20", ["2026-10-20T19:30:00"])
+    _screening(db_path, 11, 2, "2026-10-20", "2026-10-20", ["2026-10-20T19:30:00"], title="Not Listed")
+
+    assert reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+
+    [(to, body)] = sent
+    assert to == "+5511988887777"
+    assert body == (
+        "Filmes das suas listas em cartaz agora (1 filme em 1 cinema):\n\n"
+        "*CineSesc*\n• *Cría cuervos* - sua lista - ter 20/10 19h30"
+    )
+    conn = _db(db_path)
+    assert [tuple(r) for r in conn.execute("SELECT subscriber_id, screening_id FROM notifications_sent")] == [(1, 10)]
+    assert [tuple(r) for r in conn.execute("SELECT wamid, subscriber_id, template FROM sent_messages")] == [
+        ("wamid.r1", 1, "text:reply")
+    ]
+
+
+def test_past_runs_and_past_sessions_are_left_out(db_path, sent):
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-01", "2026-10-05", ["2026-10-01T19:00:00"])
+    _screening(db_path, 12, 1, "2026-10-15", "2026-10-18", ["2026-10-15T16:00:00", "2026-10-18T16:00:00"], venue_id=2)
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+
+    [(_, body)] = sent
+    assert "*IMS Paulista*\n• *Cría cuervos* - sua lista - amanhã 16h" in body
+    assert "CineSesc" not in body
+
+
+def test_an_old_row_for_the_same_run_is_merged_not_listed_twice(db_path, sent):
+    # A venue whose listing's start date moved leaves the earlier row behind.
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-13", "2026-12-13", ["2026-10-13T20:00:00"])
+    _screening(db_path, 14, 1, "2026-10-16", "2026-12-13", ["2026-10-16T20:00:00"])
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+
+    [(_, body)] = sent
+    assert body.count("Cría cuervos") == 1
+    assert "de hoje a dom 13/12" in body
+    conn = _db(db_path)
+    assert sorted(r[0] for r in conn.execute("SELECT screening_id FROM notifications_sent")) == [10, 14]
+
+
+def test_nothing_on_gets_a_short_answer(db_path, sent):
+    _seed(db_path)
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+
+    assert sent == [("+5511988887777", reply_module.NOTHING_ON)]
+
+
+def test_a_number_that_isnt_a_subscriber_gets_nothing(db_path, sent):
+    _seed(db_path)
+
+    assert not reply_module.reply_to_inbound(db_path, "5511900000000", today=TODAY)
+    assert sent == []
+
+
+def test_several_messages_in_a_row_get_one_answer(db_path, sent):
+    _seed(db_path)
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+    assert not reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+    assert len(sent) == 1
+
+
+def test_a_failed_answer_records_nothing(db_path, monkeypatch):
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-20", "2026-10-20", ["2026-10-20T19:30:00"])
+
+    def failing(to, body):
+        raise NotifierError("boom")
+
+    monkeypatch.setattr(reply_module, "send_text", failing)
+
+    assert not reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+    conn = _db(db_path)
+    assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM sent_messages").fetchone()[0] == 0

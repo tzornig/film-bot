@@ -5,7 +5,7 @@ monkeypatched so no network is touched."""
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -54,9 +54,10 @@ def no_live_listing_cleaner(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def digest_not_approved(monkeypatch):
-    """The template-status check calls Meta; by default the digest isn't approved yet, so the
-    per-film alerts go out. The digest tests flip this to "APPROVED"."""
+    """The template-status checks call Meta; by default no digest template is approved, so the
+    per-film alerts go out. The digest tests flip these."""
     monkeypatch.setattr(pipeline_module, "template_status", lambda name: "PENDING")
+    monkeypatch.setattr(pipeline_module, "template_review", lambda name: None)
 
 
 @pytest.fixture(autouse=True)
@@ -563,3 +564,112 @@ def test_a_failed_digest_is_not_recorded_so_the_next_run_retries_it(db_path, fak
     conn = sqlite3.connect(db_path)
     assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 0
     conn.close()
+
+
+def _seed_inbound(db_path, sent_at, from_number="5511999999999", type_="text", message_id="wamid.in1"):
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO inbound_messages (message_id, from_number, type, sent_at) VALUES (?, ?, ?, ?)",
+        (message_id, from_number, type_, sent_at.strftime("%Y-%m-%d %H:%M:%S")),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _capture_sends(monkeypatch):
+    sent = {"text": [], "digest": [], "alert": []}
+    monkeypatch.setattr(pipeline_module, "send_text", lambda to, body: sent["text"].append((to, body)) or "wamid.t")
+    monkeypatch.setattr(
+        pipeline_module, "send_digest", lambda *a, template, **kw: sent["digest"].append((template, *a)) or "wamid.d"
+    )
+    monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent["alert"].append(a) or "wamid.1")
+    return sent
+
+
+def test_the_utility_digest_template_is_used_once_meta_approves_it_as_utility(db_path, fake_resolve, monkeypatch):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    monkeypatch.setattr(pipeline_module, "template_review", lambda name: ("APPROVED", "UTILITY"))
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+    sent = _capture_sends(monkeypatch)
+
+    pipeline_module.run_pipeline(db_path=db_path)
+
+    assert [d[0] for d in sent["digest"]] == ["watchlist_alert"]
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT template FROM sent_messages").fetchall() == [("watchlist_alert",)]
+    conn.close()
+
+
+def test_a_utility_template_meta_relabelled_marketing_is_not_used(db_path, fake_resolve, monkeypatch):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    monkeypatch.setattr(pipeline_module, "template_review", lambda name: ("APPROVED", "MARKETING"))
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+    sent = _capture_sends(monkeypatch)
+
+    pipeline_module.run_pipeline(db_path=db_path)
+
+    assert [d[0] for d in sent["digest"]] == ["screening_digest"]
+
+
+def test_inside_the_window_the_digest_goes_out_as_text_not_a_template(db_path, fake_resolve, monkeypatch):
+    thomas = _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    _seed_inbound(db_path, datetime.now(timezone.utc) - timedelta(hours=5))
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+    sent = _capture_sends(monkeypatch)
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.notifications_sent == 1
+    assert sent["digest"] == [] and sent["alert"] == []
+    [(to, body)] = sent["text"]
+    assert to == "+5511999999999"
+    assert body.startswith("Novos filmes das suas listas em cartaz (1 filme em 1 cinema):")
+    assert "*Fake Venue*\n• *Cría cuervos*" in body
+    conn = sqlite3.connect(db_path)
+    assert conn.execute("SELECT wamid, subscriber_id, template FROM sent_messages").fetchall() == [
+        ("wamid.t", thomas, "text:digest")
+    ]
+    assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 1
+    conn.close()
+
+
+@pytest.mark.parametrize(
+    "hours_ago, type_",
+    [(23.5, "text"), (2, "reaction")],
+    ids=["too-close-to-the-24h-edge", "a-reaction-does-not-open-it"],
+)
+def test_outside_the_window_the_template_is_used(db_path, fake_resolve, monkeypatch, hours_ago, type_):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    _seed_inbound(db_path, datetime.now(timezone.utc) - timedelta(hours=hours_ago), type_=type_)
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+    sent = _capture_sends(monkeypatch)
+
+    pipeline_module.run_pipeline(db_path=db_path)
+
+    assert sent["text"] == [] and len(sent["digest"]) == 1
+
+
+def test_a_screening_a_reply_already_listed_mid_run_is_not_sent_again(db_path, fake_resolve, monkeypatch):
+    thomas = _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    sent = _capture_sends(monkeypatch)
+    real_find = pipeline_module.find_new_matches
+
+    def find_then_reply_lands(*args):
+        matches = real_find(*args)
+        conn = sqlite3.connect(db_path)
+        conn.execute("INSERT INTO notifications_sent (subscriber_id, screening_id) VALUES (?, ?)",
+                     (thomas, matches[0].screening_id))
+        conn.commit()
+        conn.close()
+        return matches
+
+    monkeypatch.setattr(pipeline_module, "find_new_matches", find_then_reply_lands)
+
+    result = pipeline_module.run_pipeline(db_path=db_path)
+
+    assert result.notifications_sent == 0 and sent["alert"] == []

@@ -44,7 +44,13 @@ def _sign(body: bytes, secret: str = APP_SECRET) -> str:
 
 
 @pytest.fixture
-def server(tmp_path, monkeypatch):
+def answered():
+    """Senders the webhook asked to have answered - stands in for reply.py, which sends."""
+    return []
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch, answered):
     monkeypatch.setattr(
         webhook_module,
         "settings",
@@ -53,7 +59,7 @@ def server(tmp_path, monkeypatch):
         ),
     )
     db_path = tmp_path / "film_bot.sqlite3"
-    srv = make_server(0, db_path=db_path)
+    srv = make_server(0, db_path=db_path, on_inbound=answered.append)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{srv.server_address[1]}{WEBHOOK_PATH}", db_path
@@ -135,3 +141,38 @@ def test_an_inbound_message_with_no_statuses_is_accepted(server):
 def test_other_paths_are_not_found(server):
     url, _ = server
     assert httpx.get(url.replace(WEBHOOK_PATH, "/")).status_code == 404
+
+
+def _inbound(*messages):
+    return {"entry": [{"changes": [{"value": {"messages": list(messages)}}]}]}
+
+
+TEXT_FROM_THOMAS = {"id": "wamid.IN1", "from": "5511988887777", "type": "text", "timestamp": "1792335600",
+                    "text": {"body": "oi"}}
+
+
+def _inbound_rows(db_path):
+    conn = sqlite3.connect(db_path)
+    rows = conn.execute("SELECT message_id, from_number, type, sent_at FROM inbound_messages ORDER BY sent_at").fetchall()
+    conn.close()
+    return rows
+
+
+def test_a_written_message_is_stored_without_its_text_and_answered_once(server, answered):
+    url, db_path = server
+    assert _post(url, _inbound(TEXT_FROM_THOMAS)).status_code == 200
+    _post(url, _inbound(TEXT_FROM_THOMAS))  # Meta retrying the same message
+    assert _inbound_rows(db_path) == [("wamid.IN1", "5511988887777", "text", "2026-10-18 15:00:00")]
+    assert answered == ["5511988887777"]
+    conn = sqlite3.connect(db_path)
+    assert "oi" not in str(conn.execute("SELECT * FROM inbound_messages").fetchall())
+    conn.close()
+
+
+def test_a_reaction_is_stored_but_not_answered(server, answered):
+    url, db_path = server
+    reaction = {"id": "wamid.IN2", "from": "5511988887777", "type": "reaction", "timestamp": "1792335600",
+                "reaction": {"message_id": "wamid.ABC", "emoji": "👍"}}
+    _post(url, _inbound(reaction))
+    assert [r[2] for r in _inbound_rows(db_path)] == ["reaction"]
+    assert answered == []

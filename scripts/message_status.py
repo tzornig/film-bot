@@ -54,7 +54,8 @@ def main() -> None:
     ).fetchall()
     for send in sends:
         print(f"{_local(send['sent_at'])}  {send['display_name'] or '?'}  {send['template']}")
-        print(f"    {send['summary'][:110]}")
+        # A text send (text:digest, text:reply) has line breaks; keep it to one line here.
+        print(f"    {' / '.join(filter(None, send['summary'].splitlines()))[:110]}")
         statuses = conn.execute(
             "SELECT * FROM message_statuses WHERE wamid = ? ORDER BY status_at, id", (send["wamid"],)
         ).fetchall()

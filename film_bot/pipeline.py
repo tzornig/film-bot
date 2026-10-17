@@ -11,7 +11,7 @@ import json
 import logging
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -26,10 +26,13 @@ from film_bot.notifier import (
     SCREENING_ALERT_FOLLOWED_TEMPLATE,
     SCREENING_ALERT_TEMPLATE,
     SCREENING_DIGEST_TEMPLATE,
+    WATCHLIST_ALERT_TEMPLATE,
     NotifierError,
     send_digest,
     send_followed_screening_alert,
     send_screening_alert,
+    send_text,
+    template_review,
     template_status,
 )
 from film_bot.scrapers.base import Scraper
@@ -293,7 +296,7 @@ def _display_name_for_own_username(conn: sqlite3.Connection, letterboxd_username
     return row["display_name"] if row else letterboxd_username
 
 
-def _load_match_subscribers(conn: sqlite3.Connection) -> list[MatchSubscriber]:
+def load_match_subscribers(conn: sqlite3.Connection) -> list[MatchSubscriber]:
     subscribers = conn.execute("SELECT id FROM subscribers WHERE active = 1").fetchall()
     match_subscribers = []
     for sub in subscribers:
@@ -315,7 +318,7 @@ def _load_match_subscribers(conn: sqlite3.Connection) -> list[MatchSubscriber]:
     return match_subscribers
 
 
-def _already_notified(conn: sqlite3.Connection) -> set[tuple[int, int]]:
+def already_notified(conn: sqlite3.Connection) -> set[tuple[int, int]]:
     rows = conn.execute("SELECT subscriber_id, screening_id FROM notifications_sent").fetchall()
     return {(row["subscriber_id"], row["screening_id"]) for row in rows}
 
@@ -388,9 +391,11 @@ def _group_matches(matches: list[Match]) -> list[list[Match]]:
     return [groups[key] for key in order]
 
 
-def _record_notification(conn: sqlite3.Connection, match: Match) -> None:
+def record_notification(conn: sqlite3.Connection, match: Match) -> None:
+    # OR IGNORE: the reply to a subscriber's own message (reply.py) records what it listed too,
+    # and a plain INSERT of a pair already there crashed the 2026-10-09 and 10-10 runs mid-send.
     conn.execute(
-        "INSERT INTO notifications_sent (subscriber_id, screening_id) VALUES (?, ?)",
+        "INSERT OR IGNORE INTO notifications_sent (subscriber_id, screening_id) VALUES (?, ?)",
         (match.subscriber_id, match.screening_id),
     )
     # Commit immediately, per match: a message that's already gone out over WhatsApp must never
@@ -398,7 +403,7 @@ def _record_notification(conn: sqlite3.Connection, match: Match) -> None:
     conn.commit()
 
 
-def _record_sent_message(
+def record_sent_message(
     conn: sqlite3.Connection, wamid: str, subscriber_id: int, template: str, summary: str
 ) -> None:
     """Keep the wamid so the delivery status the webhook receives later can be tied to this send."""
@@ -446,7 +451,7 @@ def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, 
             representative.subscriber_id, representative.film_title, representative.venue_name,
             date_summary, wamid, [m.screening_id for m in group],
         )
-        _record_sent_message(
+        record_sent_message(
             conn,
             wamid,
             representative.subscriber_id,
@@ -461,11 +466,13 @@ def _notify(conn: sqlite3.Connection, group: list[Match], whatsapp_number: str, 
         return False
 
     for match in group:
-        _record_notification(conn, match)
+        record_notification(conn, match)
     return True
 
 
-def _notify_digest(conn: sqlite3.Connection, matches: list[Match], whatsapp_number: str, dry_run: bool) -> bool:
+def _notify_digest(
+    conn: sqlite3.Connection, matches: list[Match], whatsapp_number: str, dry_run: bool, template: str
+) -> bool:
     """One message for all of a subscriber's matches this run. Every screening in it is recorded
     as notified - including any the list had to trim for length - so nothing is sent twice."""
     subscriber_id = matches[0].subscriber_id
@@ -477,7 +484,7 @@ def _notify_digest(conn: sqlite3.Connection, matches: list[Match], whatsapp_numb
         return False
 
     try:
-        wamid = send_digest(whatsapp_number, film_list, headline)
+        wamid = send_digest(whatsapp_number, film_list, headline, template=template)
     except NotifierError as exc:
         logger.error(
             "failed to send subscriber %d a digest of screening(s) %s: %s",
@@ -489,10 +496,80 @@ def _notify_digest(conn: sqlite3.Connection, matches: list[Match], whatsapp_numb
         "sent subscriber %d a digest (%s): %s (wamid=%s, screenings=%s)",
         subscriber_id, headline, film_list, wamid, [m.screening_id for m in matches],
     )
-    _record_sent_message(conn, wamid, subscriber_id, SCREENING_DIGEST_TEMPLATE, film_list)
+    record_sent_message(conn, wamid, subscriber_id, template, film_list)
     for match in matches:
-        _record_notification(conn, match)
+        record_notification(conn, match)
     return True
+
+
+# The free-form text the digest becomes inside the window, as sent_messages.template records it.
+TEXT_DIGEST = "text:digest"
+DIGEST_INTRO = "Novos filmes das suas listas em cartaz"
+
+
+def _notify_text(conn: sqlite3.Connection, matches: list[Match], whatsapp_number: str, dry_run: bool) -> bool:
+    """The digest as free-form text, for a subscriber whose 24-hour window is open."""
+    subscriber_id = matches[0].subscriber_id
+    body = digest.format_text(matches, DIGEST_INTRO)
+    if dry_run:
+        logger.info("[dry-run] would send subscriber %d the digest as text: %r", subscriber_id, body)
+        return False
+    try:
+        wamid = send_text(whatsapp_number, body)
+    except NotifierError as exc:
+        logger.error(
+            "failed to send subscriber %d the digest text of screening(s) %s: %s",
+            subscriber_id, [m.screening_id for m in matches], exc,
+        )
+        return False
+    logger.info(
+        "sent subscriber %d the digest as text, window open (wamid=%s, screenings=%s)",
+        subscriber_id, wamid, [m.screening_id for m in matches],
+    )
+    record_sent_message(conn, wamid, subscriber_id, TEXT_DIGEST, body)
+    for match in matches:
+        record_notification(conn, match)
+    return True
+
+
+# WhatsApp allows free text for 24 hours after the subscriber's last message. Stop an hour short:
+# a send just past the edge is accepted with a 200 and only fails later, by webhook (131047).
+WINDOW_MARGIN = timedelta(hours=23)
+# Message types that don't count as the subscriber writing to us, so don't open the window.
+NON_WINDOW_TYPES = ("reaction", "system", "unsupported")
+
+
+def window_open(conn: sqlite3.Connection, whatsapp_number: str, now: datetime | None = None) -> bool:
+    """Whether this number messaged the bot recently enough for free-form text to reach it."""
+    now = now or datetime.now(timezone.utc)
+    since = (now - WINDOW_MARGIN).strftime("%Y-%m-%d %H:%M:%S")
+    placeholders = ", ".join("?" for _ in NON_WINDOW_TYPES)
+    row = conn.execute(
+        f"SELECT 1 FROM inbound_messages WHERE from_number = ? AND sent_at >= ? "
+        f"AND COALESCE(type, '') NOT IN ({placeholders}) LIMIT 1",
+        (digits(whatsapp_number), since, *NON_WINDOW_TYPES),
+    ).fetchone()
+    return row is not None
+
+
+def digits(whatsapp_number: str) -> str:
+    """A number as Meta writes it in webhooks ("5511988887777"); subscribers stores "+55..."."""
+    return "".join(ch for ch in whatsapp_number if ch.isdigit())
+
+
+def _digest_template() -> str | None:
+    """Which digest template to send outside the window, or None for the per-film alerts.
+
+    watchlist_alert only while Meta keeps it UTILITY: approved as MARKETING it would just be
+    screening_digest again, under the same per-person limit.
+    """
+    review = template_review(WATCHLIST_ALERT_TEMPLATE)
+    logger.info("%s template review: %s", WATCHLIST_ALERT_TEMPLATE, review)
+    if review == ("APPROVED", "UTILITY"):
+        return WATCHLIST_ALERT_TEMPLATE
+    status = template_status(SCREENING_DIGEST_TEMPLATE)
+    logger.info("%s template status: %s", SCREENING_DIGEST_TEMPLATE, status)
+    return SCREENING_DIGEST_TEMPLATE if status == "APPROVED" else None
 
 
 def _by_subscriber(matches: list[Match]) -> list[list[Match]]:
@@ -523,30 +600,35 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
         _match_unresolved_against_watchlists(conn, resolved_screenings)
         _resolve_by_original_title_hints(conn, resolved_screenings)
 
-        match_subscribers = _load_match_subscribers(conn)
-        already_notified = _already_notified(conn)
-        matches = find_new_matches(resolved_screenings, match_subscribers, already_notified)
+        match_subscribers = load_match_subscribers(conn)
+        matches = find_new_matches(resolved_screenings, match_subscribers, already_notified(conn))
         logger.info("%d new match(es) found across %d screening(s)", len(matches), len(resolved_screenings))
 
-        # The digest replaces the per-film alerts as soon as Meta approves its template: past the
-        # first few marketing messages per person, the rest are dropped silently (2026-09-16/19).
-        # Checked each run, so the switch needs no deploy; until then the per-film alerts go out.
-        use_digest = False
-        if matches:
-            status = template_status(SCREENING_DIGEST_TEMPLATE)
-            use_digest = status == "APPROVED"
-            logger.info("%s template status: %s", SCREENING_DIGEST_TEMPLATE, status)
+        # Each subscriber gets one message: free text while their 24-hour window is open (no
+        # marketing limit applies to it), else the digest template - the UTILITY one once Meta
+        # approves it as such - else, with no digest template approved, one alert per film.
+        # Templates are looked up each run, so switching between them needs no deploy.
+        digest_template = _digest_template() if matches else None
 
         sent = 0
-        for group in _by_subscriber(matches) if use_digest else _group_matches(matches):
-            row = conn.execute(
-                "SELECT whatsapp_number FROM subscribers WHERE id = ?", (group[0].subscriber_id,)
-            ).fetchone()
+        for subscriber_matches in _by_subscriber(matches):
+            subscriber_id = subscriber_matches[0].subscriber_id
+            row = conn.execute("SELECT whatsapp_number FROM subscribers WHERE id = ?", (subscriber_id,)).fetchone()
             if row is None:
                 continue
-            notify = _notify_digest if use_digest else _notify
-            if notify(conn, group, row["whatsapp_number"], dry_run):
-                sent += 1
+            # A reply to the subscriber's own message (reply.py) may have listed some of these
+            # since matching began; those count as notified.
+            notified = already_notified(conn)
+            subscriber_matches = [m for m in subscriber_matches if (subscriber_id, m.screening_id) not in notified]
+            if not subscriber_matches:
+                continue
+            number = row["whatsapp_number"]
+            if window_open(conn, number):
+                sent += _notify_text(conn, subscriber_matches, number, dry_run)
+            elif digest_template:
+                sent += _notify_digest(conn, subscriber_matches, number, dry_run, digest_template)
+            else:
+                sent += sum(_notify(conn, group, number, dry_run) for group in _group_matches(subscriber_matches))
 
         return PipelineResult(
             screenings_seen=len(resolved_screenings), matches_found=len(matches), notifications_sent=sent

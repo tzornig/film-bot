@@ -128,6 +128,17 @@ CREATE TABLE IF NOT EXISTS message_statuses (
     UNIQUE (wamid, status, status_at)
 );
 
+-- Messages subscribers send the bot, as the webhook receives them - who and when, never what they
+-- wrote. One opens a 24-hour window in which the bot may send free-form text, which the
+-- per-person marketing limit doesn't touch (templates fail 131049 even inside it, 2026-10-17).
+CREATE TABLE IF NOT EXISTS inbound_messages (
+    message_id TEXT PRIMARY KEY,    -- Meta's id, so a retried webhook isn't counted twice
+    from_number TEXT NOT NULL,      -- digits only, as Meta sends it: 5511988887777
+    type TEXT,
+    sent_at TEXT NOT NULL,          -- when the subscriber sent it, per Meta, UTC
+    received_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- What a watchlist film is called and who directed it, per TMDB, so a screening TMDB search
 -- couldn't place can still be matched against the (small, known) set of films people actually
 -- want to see - see watchlist_match.py. Both hold normalized text (tmdb.normalize_title):

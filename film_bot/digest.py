@@ -116,29 +116,33 @@ def _sort_key(match: Match) -> tuple:
     return (match.run_start_date or date.max, match.venue_name, match.film_title)
 
 
-def format_film_list(matches: list[Match], today: date | None = None) -> str:
-    """The message's film list, as one line grouped by cinema, soonest cinema first."""
-    today = today or date.today()
+def _groups(matches: list[Match], today: date) -> list[tuple[str, list[str]]]:
+    """(cinema, [one film's line, ...]), soonest cinema first."""
     by_venue: dict[str, list[Match]] = {}
     for match in sorted(matches, key=_sort_key):
         by_venue.setdefault(match.venue_name, []).append(match)
+    return [
+        (venue, [" - ".join(filter(None, [_title(m), _source(m), _sessions(m, today)])) for m in venue_matches])
+        for venue, venue_matches in by_venue.items()
+    ]
 
-    groups = []
-    for venue, venue_matches in by_venue.items():
-        films = [
-            " - ".join(filter(None, [_title(m), _source(m), _sessions(m, today)]))
-            for m in venue_matches
-        ]
-        groups.append((venue, films))
 
+def _trim(groups: list[tuple[str, list[str]]]) -> None:
+    """Drop the furthest-out film, in place."""
+    if len(groups[-1][1]) > 1:
+        groups[-1][1].pop()
+    else:
+        groups.pop()
+
+
+def format_film_list(matches: list[Match], today: date | None = None) -> str:
+    """The message's film list, as one line grouped by cinema, soonest cinema first."""
+    groups = _groups(matches, today or date.today())
     line = _render(groups)
     dropped = 0
     # Trim from the end (the furthest-out cinema) until it fits, rather than lose the whole send.
     while len(line) > MAX_LIST_CHARS and groups:
-        if len(groups[-1][1]) > 1:
-            groups[-1][1].pop()
-        else:
-            groups.pop()
+        _trim(groups)
         dropped += 1
         line = _render(groups, dropped)
     return line
@@ -159,3 +163,29 @@ def format_headline(matches: list[Match]) -> str:
         f"{films} filme{'s' if films != 1 else ''} em "
         f"{venues} cinema{'s' if venues != 1 else ''}"
     )
+
+
+# Free-form text may be 4096 characters; the margin covers the intro and the "e mais" line.
+MAX_TEXT_CHARS = 3800
+
+
+def format_text(matches: list[Match], intro: str, today: date | None = None) -> str:
+    """The same list as free-form text, for when the subscriber's 24-hour window is open (a
+    digest, or the reply to their own message). Unlike a template parameter, free text may
+    contain line breaks, so each cinema gets a heading and each film its own line."""
+    groups = _groups(matches, today or date.today())
+    head = f"{intro} ({format_headline(matches)}):"
+    text = _render_text(head, groups)
+    dropped = 0
+    while len(text) > MAX_TEXT_CHARS and groups:
+        _trim(groups)
+        dropped += 1
+        text = _render_text(head, groups, dropped)
+    return text
+
+
+def _render_text(head: str, groups: list[tuple[str, list[str]]], dropped: int = 0) -> str:
+    blocks = [head] + ["\n".join([f"*{venue}*"] + [f"• {film}" for film in films]) for venue, films in groups if films]
+    if dropped:
+        blocks.append(f"e mais {dropped} filme(s)")
+    return "\n\n".join(blocks)
