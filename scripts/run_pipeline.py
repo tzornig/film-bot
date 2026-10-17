@@ -6,8 +6,8 @@ Run with: python scripts/run_pipeline.py [--dry-run]
 from __future__ import annotations
 
 import argparse
-import logging
 
+from film_bot.logs import setup_logging
 from film_bot.pipeline import run_pipeline
 
 
@@ -18,7 +18,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup_logging()
 
     result = run_pipeline(dry_run=args.dry_run)
     print(

@@ -14,6 +14,7 @@ import argparse
 import logging
 import subprocess
 
+from film_bot.logs import setup_logging
 from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.ims import ImsScraper
@@ -28,7 +29,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="root@62.238.18.100")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup_logging()
 
     failed = []
     for scraper in RELAYED:
