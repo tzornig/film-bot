@@ -13,15 +13,23 @@ each keeping its own room's sessions. The site calls the campus room "CINUSP - N
 use "CinUSP Paulo Emílio". Some sessions name no room at all ("23 de setembro de 2026 - 16h00", seen
 for a Dreyer short); those follow CINUSP's own published pattern of weekdays on campus, weekends
 at Maria Antônia.
+
+Since about 2026-09-24 the server sends its certificate without the intermediate that signed it,
+so verification fails ("unable to get local issuer certificate") - browsers fetch a missing
+intermediate themselves, Python doesn't. The intermediate ships in certs/ and is trusted for
+this site alone; verification stays fully on.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import ssl
 import time
 from datetime import date, datetime
+from pathlib import Path
 
+import certifi
 import httpx
 from bs4 import BeautifulSoup
 
@@ -31,6 +39,7 @@ from film_bot.scrapers.base import REQUEST_DELAY_SECONDS, make_client
 logger = logging.getLogger(__name__)
 
 SITE = "https://cinusp.webhostusp.sti.usp.br"
+INTERMEDIATE_CA = Path(__file__).parent / "certs" / "rnp-icpedu-gr46-ov-tls-ca-2025.pem"
 CAMPUS = "paulo-emilio"
 MARIA_ANTONIA = "maria-antonia"
 
@@ -104,6 +113,13 @@ def _parse_film_page(html: str) -> dict:
     return {"title": title, "sessions": sessions, "year": film_year, "director": director}
 
 
+def ssl_context() -> ssl.SSLContext:
+    """The usual trusted roots, plus the intermediate CINUSP's server leaves out."""
+    context = ssl.create_default_context(cafile=certifi.where())
+    context.load_verify_locations(INTERMEDIATE_CA)
+    return context
+
+
 # Both rooms' scrapers read the same pages, so one crawl serves both: the second scraper in a run
 # reuses the first one's (saved ~50 s a run). Kept briefly, so a later run in the same process -
 # or a test with other pages - never sees a stale crawl.
@@ -118,7 +134,7 @@ def _crawl(today: date) -> list[tuple[str, dict]]:
         return _last_crawl[2]
 
     films = []
-    with make_client(base_url=SITE) as client:
+    with make_client(base_url=SITE, verify=ssl_context()) as client:
         listing = client.get("/mostras")
         listing.raise_for_status()
         for mostra in _recent_mostras(listing.text, today):

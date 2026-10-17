@@ -2,9 +2,11 @@
 one mostra's film list, and two film pages - Dr. Fantástico (sessions in both rooms, each named)
 and Dreyer's A Travessia (sessions with no room given)."""
 
-from datetime import date, datetime
+import ssl
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import certifi
 import httpx
 
 import film_bot.scrapers.cinusp as cinusp
@@ -120,3 +122,20 @@ def test_a_stale_crawl_is_not_reused(monkeypatch):
     scraper.fetch_screenings(date(2026, 9, 19))  # and so does an old crawl
 
     assert len(requested) == 3 * pages_per_crawl
+
+
+def test_the_shipped_intermediate_is_the_right_ca_and_not_close_to_expiring():
+    # The server has left this intermediate out since ~2026-09-24; cinusp.py supplies it. When it
+    # nears expiry, fetch its successor from the site's certificate (AIA "CA Issuers" link).
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cinusp.INTERMEDIATE_CA)
+    [ca] = context.get_ca_certs()
+    subject = dict(pair for rdn in ca["subject"] for pair in rdn)
+    assert subject["commonName"] == "RNP ICPEdu GR46 OV TLS CA 2025"
+    expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(ca["notAfter"]))
+    assert expires - datetime.now() > timedelta(days=90)
+
+
+def test_the_scraper_trusts_the_usual_roots_and_the_intermediate():
+    roots = len(ssl.create_default_context(cafile=certifi.where()).get_ca_certs())
+    assert len(cinusp.ssl_context().get_ca_certs()) == roots + 1

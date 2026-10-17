@@ -24,3 +24,6 @@ js = [
 
 [tool.setuptools.packages.find]
 include = ["film_bot*"]
+
+[tool.setuptools.package-data]
+"film_bot.scrapers" = ["certs/*.pem"]
