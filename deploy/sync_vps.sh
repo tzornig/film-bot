@@ -7,7 +7,9 @@ HOST="${1:-root@62.238.18.100}"
 
 # Only files git tracks, so nothing local (.env, data/, caches) can ride along.
 git ls-files -z | rsync -rlptz --from0 --files-from=- ./ "$HOST:/opt/film-bot/"
-ssh "$HOST" 'chown -R filmbot:filmbot /opt/film-bot &&
+# cd first: ssh lands in /root, which filmbot can't read, and pip stats the editable install's
+# relative path-hook entry against the working directory (PermissionError, seen 2026-10-25).
+ssh "$HOST" 'cd /opt/film-bot && chown -R filmbot:filmbot /opt/film-bot &&
   cp /opt/film-bot/deploy/film-bot.service /opt/film-bot/deploy/film-bot.timer \
      /opt/film-bot/deploy/film-bot-webhook.service /etc/systemd/system/ &&
   systemctl daemon-reload &&
