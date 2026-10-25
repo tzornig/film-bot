@@ -29,6 +29,7 @@ wired up to a recurring schedule (cron/systemd timer) on a real server.
 | CinUSP Paulo Emílio and CinUSP Maria Antônia | ✅ Built, from cinusp.webhostusp.sti.usp.br (film_bot/scrapers/cinusp.py): per-film pages with every session's room, year and director; one venue per room |
 | Cine Marquise | ✅ Built, from its own site (film_bot/scrapers/cine_marquise.py): programme with exact session links, film pages for original title/year/director; coverage checked against AdoroCinema |
 | CineSala | ✅ Built, from Velox Tickets (film_bot/scrapers/velox.py): per-date programme JSON with original titles; coverage checked against cinesala.com.br |
+| Cine Tutu | ✅ Built, from its own site (film_bot/scrapers/cine_tutu.py): Squarespace JSON, one post per film-day; Ingresso.com lists only its regular sessions, not the Mostra ones |
 
 (Reserva Cultural was considered but left out of v1 by request.)
 

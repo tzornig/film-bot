@@ -38,6 +38,7 @@ from film_bot.notifier import (
 from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cine_marquise import CineMarquiseScraper
+from film_bot.scrapers.cine_tutu import CineTutuScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
@@ -69,6 +70,7 @@ SCRAPERS: list[Scraper] = [
     _relayed(BelasArtesScraper()),
     _relayed(ImsScraper()),
     CineMarquiseScraper(),
+    CineTutuScraper(),
     # One site, two rooms - each its own venue, so an alert says which (Thomas asked for this).
     CinuspScraper(CAMPUS, "cinusp-paulo-emilio", "CinUSP Paulo Emílio"),
     CinuspScraper(MARIA_ANTONIA, "cinusp-maria-antonia", "CinUSP Maria Antônia"),
