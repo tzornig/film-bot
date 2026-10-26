@@ -192,3 +192,49 @@ def test_send_digest_can_use_the_utility_template(with_fake_credentials):
 
     assert captured["body"]["template"]["name"] == "watchlist_alert"
     assert [p["text"] for p in captured["body"]["template"]["components"][0]["parameters"]] == ["list", "1 filme em 1 cinema"]
+
+
+def _capture(captured):
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"messages": [{"id": "wamid.x"}]})
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_the_page_template_fills_its_buttons_url_with_the_token(with_fake_credentials):
+    captured = {}
+
+    with _capture(captured) as client:
+        notifier_module.send_digest(
+            "+5511988887777", "CineSesc: *Old*", "1 filme em 1 cinema", client=client,
+            template="watchlist_alert_page", page_token="Tk3n",
+        )
+
+    assert captured["body"]["template"]["name"] == "watchlist_alert_page"
+    assert captured["body"]["template"]["components"][1] == {
+        "type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": "Tk3n"}]
+    }
+
+
+def test_a_template_without_a_button_gets_no_button_parameter(with_fake_credentials):
+    captured = {}
+
+    with _capture(captured) as client:
+        notifier_module.send_digest("+5511988887777", "x", "y", client=client, template="watchlist_alert")
+
+    assert [c["type"] for c in captured["body"]["template"]["components"]] == ["body"]
+
+
+def test_send_page_text_puts_the_page_behind_a_button(with_fake_credentials):
+    captured = {}
+
+    with _capture(captured) as client:
+        notifier_module.send_page_text("+5511988887777", "Filmes:\n\n*CineSesc*", "https://e.org/p/Tk3n", client=client)
+
+    assert captured["body"]["interactive"] == {
+        "type": "cta_url",
+        "body": {"text": "Filmes:\n\n*CineSesc*"},
+        "action": {"name": "cta_url", "parameters": {"display_text": "Abrir minha página", "url": "https://e.org/p/Tk3n"}},
+    }
+    assert len(notifier_module.PAGE_BUTTON_TEXT) <= 20

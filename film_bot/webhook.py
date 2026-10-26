@@ -9,6 +9,8 @@ every status is stored in message_statuses as it arrives. scripts/message_status
 A subscriber's message is stored (who and when, not what - inbound_messages) and answered with
 their current matches (reply.py), in the background so Meta gets its 200 straight away.
 
+It also serves each subscriber's page, GET /p/<token> (page.py) - what every message's button opens.
+
 Runs on the VPS behind Caddy, which terminates HTTPS (deploy/Caddyfile,
 deploy/film-bot-webhook.service). Plain standard library: a few requests a day need no framework.
 
@@ -24,13 +26,13 @@ import json
 import logging
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from film_bot import reply
+from film_bot import page, reply
 from film_bot.config import settings
 from film_bot.db import init_db
 from film_bot.logs import setup_logging
@@ -155,6 +157,26 @@ def handle_payload(payload: dict, db_path: Path, on_inbound: Callable[[str], Non
                 on_inbound(message["from"])
 
 
+def render_page(
+    db_path: Path, token: str, today: date | None = None, group: str = page.BY_FILM
+) -> str | None:
+    """The subscriber's page for this token, or None when no active subscriber has it."""
+    today = today or date.today()
+    conn = sqlite3.connect(db_path, timeout=DB_TIMEOUT_SECONDS)
+    conn.row_factory = sqlite3.Row
+    try:
+        subscriber = page.subscriber_for_token(conn, token)
+        if subscriber is None:
+            return None
+        matches, ids = reply.current_matches(conn, subscriber["id"], today)
+        sent = page.recently_sent(conn, subscriber["id"])
+        # A listed screening stands for every stored row of its run (reply.upcoming_screenings).
+        new = {m.screening_id for m in matches if sent.intersection(ids[m.screening_id])}
+        return page.render(subscriber["display_name"], matches, today, new, group)
+    finally:
+        conn.close()
+
+
 def reply_in_background(db_path: Path) -> Callable[[str], None]:
     """Answer a subscriber on its own thread: sending takes a few seconds, and Meta wants its
     200 sooner than that or it retries."""
@@ -177,6 +199,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
+        if url.path.startswith(page.PAGE_PREFIX):
+            group = (parse_qs(url.query).get(page.GROUP_PARAM) or [page.BY_FILM])[0]
+            self._serve_page(url.path.removeprefix(page.PAGE_PREFIX), group)
+            return
         if url.path != WEBHOOK_PATH:
             self._reply(404)
             return
@@ -214,11 +240,32 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
         self._reply(200)
 
-    def _reply(self, code: int, body: str = "") -> None:
+    def _serve_page(self, token: str, group: str) -> None:
+        try:
+            body = render_page(self.db_path, token, group=group)
+        except sqlite3.OperationalError:
+            logger.exception("could not read the DB for a subscriber page")
+            self._reply(503)
+            return
+        if body is None:
+            self._reply(404)
+            return
+        # Never cached (it changes every morning), never indexed, and the token never leaks to
+        # a cinema's site through the Referer.
+        self._reply(
+            200,
+            body,
+            "text/html; charset=utf-8",
+            {"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"},
+        )
+
+    def _reply(self, code: int, body: str = "", content_type: str = "text/plain", headers: dict[str, str] | None = None) -> None:
         data = body.encode()
         self.send_response(code)
-        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 

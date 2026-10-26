@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from film_bot import digest, listing_cleaner
+from film_bot import digest, listing_cleaner, page
 from film_bot.config import PROJECT_ROOT
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
@@ -26,12 +26,13 @@ from film_bot.notifier import (
     SCREENING_ALERT_FOLLOWED_TEMPLATE,
     SCREENING_ALERT_TEMPLATE,
     SCREENING_DIGEST_TEMPLATE,
+    WATCHLIST_ALERT_PAGE_TEMPLATE,
     WATCHLIST_ALERT_TEMPLATE,
     NotifierError,
     send_digest,
     send_followed_screening_alert,
+    send_page_text,
     send_screening_alert,
-    send_text,
     template_review,
     template_status,
 )
@@ -479,6 +480,7 @@ def _notify_digest(
     as notified - including any the list had to trim for length - so nothing is sent twice."""
     subscriber_id = matches[0].subscriber_id
     film_list = digest.format_film_list(matches)
+    token = page.ensure_token(conn, subscriber_id) if template == WATCHLIST_ALERT_PAGE_TEMPLATE else None
     headline = digest.format_headline(matches)
 
     if dry_run:
@@ -486,7 +488,7 @@ def _notify_digest(
         return False
 
     try:
-        wamid = send_digest(whatsapp_number, film_list, headline, template=template)
+        wamid = send_digest(whatsapp_number, film_list, headline, template=template, page_token=token)
     except NotifierError as exc:
         logger.error(
             "failed to send subscriber %d a digest of screening(s) %s: %s",
@@ -513,11 +515,12 @@ def _notify_text(conn: sqlite3.Connection, matches: list[Match], whatsapp_number
     """The digest as free-form text, for a subscriber whose 24-hour window is open."""
     subscriber_id = matches[0].subscriber_id
     body = digest.format_text(matches, DIGEST_INTRO)
+    url = page.page_url(page.ensure_token(conn, subscriber_id))
     if dry_run:
         logger.info("[dry-run] would send subscriber %d the digest as text: %r", subscriber_id, body)
         return False
     try:
-        wamid = send_text(whatsapp_number, body)
+        wamid = send_page_text(whatsapp_number, body, url)
     except NotifierError as exc:
         logger.error(
             "failed to send subscriber %d the digest text of screening(s) %s: %s",
@@ -563,8 +566,13 @@ def _digest_template() -> str | None:
     """Which digest template to send outside the window, or None for the per-film alerts.
 
     watchlist_alert only while Meta keeps it UTILITY: approved as MARKETING it would just be
-    screening_digest again, under the same per-person limit.
+    screening_digest again, under the same per-person limit. The same goes for
+    watchlist_alert_page, which is preferred for its button to the subscriber's page.
     """
+    review = template_review(WATCHLIST_ALERT_PAGE_TEMPLATE)
+    logger.info("%s template review: %s", WATCHLIST_ALERT_PAGE_TEMPLATE, review)
+    if review == ("APPROVED", "UTILITY"):
+        return WATCHLIST_ALERT_PAGE_TEMPLATE
     review = template_review(WATCHLIST_ALERT_TEMPLATE)
     logger.info("%s template review: %s", WATCHLIST_ALERT_TEMPLATE, review)
     if review == ("APPROVED", "UTILITY"):

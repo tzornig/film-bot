@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS subscribers (
     whatsapp_number TEXT NOT NULL UNIQUE,     -- E.164, e.g. +5511999999999
     display_name TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    -- The secret part of the subscriber's page link (page.py), made on first use.
+    page_token TEXT
 );
 
 CREATE TABLE IF NOT EXISTS watchlist_subscriptions (
@@ -179,6 +181,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "UPDATE watchlist_subscriptions SET is_own = 1 WHERE id IN "
             "(SELECT MIN(id) FROM watchlist_subscriptions GROUP BY subscriber_id)"
         )
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(subscribers)")}
+    if "page_token" not in columns:
+        conn.execute("ALTER TABLE subscribers ADD COLUMN page_token TEXT")
+    # ALTER TABLE can't add a UNIQUE column; an index does the same job (NULLs never collide).
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS subscribers_page_token ON subscribers (page_token)")
 
 
 def init_db(db_path: Path | None = None) -> None:

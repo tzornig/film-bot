@@ -29,6 +29,9 @@ class Settings:
     # sends it, and the verify token is the shared word Meta echoes when the URL is registered.
     whatsapp_app_secret: str
     whatsapp_webhook_verify_token: str
+    # Where the webhook server is reachable from outside (Caddy, deploy/Caddyfile) - the start of
+    # every subscriber's page link (page.py).
+    public_base_url: str
     db_path: Path
     gemini_api_key: str
     # Tried in order: the first is preferred, the rest are fallbacks for when it's overloaded.
@@ -48,6 +51,7 @@ class Settings:
             whatsapp_business_account_id=os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID", ""),
             whatsapp_app_secret=os.environ.get("WHATSAPP_APP_SECRET", ""),
             whatsapp_webhook_verify_token=os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", ""),
+            public_base_url=os.environ.get("PUBLIC_BASE_URL", "https://filmbot-sp.duckdns.org").rstrip("/"),
             db_path=db_path,
             gemini_api_key=os.environ.get("GEMINI_API_KEY", ""),
             gemini_models=tuple(

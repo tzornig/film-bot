@@ -43,7 +43,7 @@ def _time(moment: datetime) -> str:
     return f"{moment.hour}h" if moment.minute == 0 else f"{moment.hour}h{moment.minute:02d}"
 
 
-def _sessions(match: Match, today: date) -> str:
+def sessions(match: Match, today: date, max_listed_days: int = MAX_LISTED_DAYS) -> str:
     """When this run plays: "hoje 17h", "qua 23/09 19h; qui 01/10 16h", "de 18/09 a 23/09".
 
     Sessions are only listed when they cover the whole run - CineSesc publishes just a run's first
@@ -55,7 +55,7 @@ def _sessions(match: Match, today: date) -> str:
     sessions = sorted(set(match.showtimes))
     days = sorted({s.date() for s in sessions})
     complete = bool(sessions) and sessions[0].date() == start and sessions[-1].date() == end
-    if complete and len(days) <= MAX_LISTED_DAYS:
+    if complete and len(days) <= max_listed_days:
         parts = []
         for day in days:
             times = [_time(s) for s in sessions if s.date() == day and (s.hour, s.minute) != (0, 0)]
@@ -81,22 +81,27 @@ def _shorten(title: str) -> str:
     return title
 
 
-def _title(match: Match) -> str:
-    """The title as the cinema prints it, with the watchlist's own title after it when they
-    differ ("Um Cão Andaluz (Un Chien Andalou)") - the first is what's on the door, the second is
-    what the subscriber put on their list."""
+def titles(match: Match) -> tuple[str, str | None]:
+    """The title as the cinema prints it, and the watchlist's own title when they differ ("Um Cão
+    Andaluz", "Un Chien Andalou") - the first is what's on the door, the second is what the
+    subscriber put on their list."""
     listed = (match.listing_title or match.film_title).strip()
     known = (match.film_title or "").strip()
     if known and normalize_title(known) != normalize_title(listed):
-        return f"*{listed}* ({_shorten(known)})"
-    return f"*{listed}*"
+        return listed, _shorten(known)
+    return listed, None
+
+
+def _title(match: Match) -> str:
+    listed, known = titles(match)
+    return f"*{listed}* ({known})" if known else f"*{listed}*"
 
 
 def _join_pt(items: list[str]) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " e " + items[-1]
 
 
-def _source(match: Match) -> str:
+def source(match: Match) -> str:
     """Whose list(s) the film is on: "sua lista", "lista de Giulia", or "lista dos dois" when it's
     on the subscriber's own list and one they follow (Thomas's wording, 2026-09-20).
 
@@ -116,14 +121,32 @@ def _sort_key(match: Match) -> tuple:
     return (match.run_start_date or date.max, match.venue_name, match.film_title)
 
 
+def by_venue(matches: list[Match]) -> list[tuple[str, list[Match]]]:
+    """(cinema, its films), soonest cinema first, and each cinema's films soonest first."""
+    groups: dict[str, list[Match]] = {}
+    for match in sorted(matches, key=_sort_key):
+        groups.setdefault(match.venue_name, []).append(match)
+    return list(groups.items())
+
+
+def _soonest_key(match: Match) -> tuple:
+    # A run with no known sessions (CineSesc's) sorts after that day's timed ones.
+    return (match.run_start_date or date.max, min(match.showtimes, default=datetime.max), match.venue_name)
+
+
+def by_film(matches: list[Match]) -> list[list[Match]]:
+    """Each film's runs, one per cinema: the soonest film first, and its soonest cinema first."""
+    groups: dict[int, list[Match]] = {}
+    for match in sorted(matches, key=_soonest_key):
+        groups.setdefault(match.tmdb_id, []).append(match)
+    return list(groups.values())
+
+
 def _groups(matches: list[Match], today: date) -> list[tuple[str, list[str]]]:
     """(cinema, [one film's line, ...]), soonest cinema first."""
-    by_venue: dict[str, list[Match]] = {}
-    for match in sorted(matches, key=_sort_key):
-        by_venue.setdefault(match.venue_name, []).append(match)
     return [
-        (venue, [" - ".join(filter(None, [_title(m), _source(m), _sessions(m, today)])) for m in venue_matches])
-        for venue, venue_matches in by_venue.items()
+        (venue, [" - ".join(filter(None, [_title(m), source(m), sessions(m, today)])) for m in venue_matches])
+        for venue, venue_matches in by_venue(matches)
     ]
 
 
@@ -165,8 +188,9 @@ def format_headline(matches: list[Match]) -> str:
     )
 
 
-# Free-form text may be 4096 characters; the margin covers the intro and the "e mais" line.
-MAX_TEXT_CHARS = 3800
+# The text goes out as the body of a message with the page button (notifier.send_page_text),
+# which Meta caps at 1024 characters. What's trimmed is still on the page.
+MAX_TEXT_CHARS = 1024
 
 
 def format_text(matches: list[Match], intro: str, today: date | None = None) -> str:

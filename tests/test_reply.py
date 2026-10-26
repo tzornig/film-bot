@@ -24,9 +24,21 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def sent(monkeypatch):
-    texts = []
+    """(to, body) of every answer; `.urls` the page button's URL of each one that had it."""
+    texts = _Sent()
     monkeypatch.setattr(reply_module, "send_text", lambda to, body: texts.append((to, body)) or f"wamid.r{len(texts)}")
+    monkeypatch.setattr(
+        reply_module,
+        "send_page_text",
+        lambda to, body, url: texts.urls.append(url) or texts.append((to, body)) or f"wamid.r{len(texts)}",
+    )
     return texts
+
+
+class _Sent(list):
+    def __init__(self):
+        super().__init__()
+        self.urls = []
 
 
 def _db(db_path):
@@ -71,7 +83,10 @@ def test_a_subscriber_gets_their_upcoming_matches_and_they_count_as_notified(db_
         "Filmes das suas listas em cartaz agora (1 filme em 1 cinema):\n\n"
         "*CineSesc*\n• *Cría cuervos* - sua lista - ter 20/10 19h30"
     )
+    # The page button opens the subscriber's own page.
     conn = _db(db_path)
+    token = conn.execute("SELECT page_token FROM subscribers WHERE id = 1").fetchone()[0]
+    assert sent.urls == [f"https://filmbot-sp.duckdns.org/p/{token}"]
     assert [tuple(r) for r in conn.execute("SELECT subscriber_id, screening_id FROM notifications_sent")] == [(1, 10)]
     assert [tuple(r) for r in conn.execute("SELECT wamid, subscriber_id, template FROM sent_messages")] == [
         ("wamid.r1", 1, "text:reply")
@@ -110,7 +125,8 @@ def test_nothing_on_gets_a_short_answer(db_path, sent):
 
     reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
 
-    assert sent == [("+5511988887777", reply_module.NOTHING_ON)]
+    # No button: there's nothing on the page either.
+    assert sent == [("+5511988887777", reply_module.NOTHING_ON)] and sent.urls == []
 
 
 def test_a_number_that_isnt_a_subscriber_gets_nothing(db_path, sent):
@@ -132,10 +148,10 @@ def test_a_failed_answer_records_nothing(db_path, monkeypatch):
     _seed(db_path)
     _screening(db_path, 10, 1, "2026-10-20", "2026-10-20", ["2026-10-20T19:30:00"])
 
-    def failing(to, body):
+    def failing(to, body, url):
         raise NotifierError("boom")
 
-    monkeypatch.setattr(reply_module, "send_text", failing)
+    monkeypatch.setattr(reply_module, "send_page_text", failing)
 
     assert not reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
     conn = _db(db_path)

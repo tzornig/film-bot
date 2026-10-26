@@ -5,6 +5,10 @@ filmbot-sp.duckdns.org {
 	handle /whatsapp/webhook {
 		reverse_proxy 127.0.0.1:8787
 	}
+	# Subscribers' pages (film_bot/page.py), served by the same process.
+	handle /p/* {
+		reverse_proxy 127.0.0.1:8787
+	}
 	handle {
 		respond 404
 	}

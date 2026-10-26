@@ -577,11 +577,19 @@ def _seed_inbound(db_path, sent_at, from_number="5511999999999", type_="text", m
 
 
 def _capture_sends(monkeypatch):
-    sent = {"text": [], "digest": [], "alert": []}
-    monkeypatch.setattr(pipeline_module, "send_text", lambda to, body: sent["text"].append((to, body)) or "wamid.t")
+    sent = {"text": [], "digest": [], "alert": [], "url": [], "token": []}
     monkeypatch.setattr(
-        pipeline_module, "send_digest", lambda *a, template, **kw: sent["digest"].append((template, *a)) or "wamid.d"
+        pipeline_module,
+        "send_page_text",
+        lambda to, body, url: sent["url"].append(url) or sent["text"].append((to, body)) or "wamid.t",
     )
+
+    def digest(*a, template, page_token=None, **kw):
+        sent["token"].append(page_token)
+        sent["digest"].append((template, *a))
+        return "wamid.d"
+
+    monkeypatch.setattr(pipeline_module, "send_digest", digest)
     monkeypatch.setattr(pipeline_module, "send_screening_alert", lambda *a, **kw: sent["alert"].append(a) or "wamid.1")
     return sent
 
@@ -595,10 +603,26 @@ def test_the_utility_digest_template_is_used_once_meta_approves_it_as_utility(db
 
     pipeline_module.run_pipeline(db_path=db_path)
 
-    assert [d[0] for d in sent["digest"]] == ["watchlist_alert"]
+    assert [d[0] for d in sent["digest"]] == ["watchlist_alert_page"]
     conn = sqlite3.connect(db_path)
-    assert conn.execute("SELECT template FROM sent_messages").fetchall() == [("watchlist_alert",)]
+    assert conn.execute("SELECT template FROM sent_messages").fetchall() == [("watchlist_alert_page",)]
+    # The button's URL ends in the subscriber's page token.
+    assert sent["token"] == [conn.execute("SELECT page_token FROM subscribers").fetchone()[0]]
     conn.close()
+
+
+def test_until_the_page_template_is_approved_as_utility_watchlist_alert_carries_on(
+    db_path, fake_resolve, monkeypatch
+):
+    _seed_subscriber(db_path, own_tmdb_ids=[331482])
+    monkeypatch.setattr(pipeline_module, "SCRAPERS", [_FakeScraper([_screening()])])
+    reviews = {"watchlist_alert_page": ("APPROVED", "MARKETING"), "watchlist_alert": ("APPROVED", "UTILITY")}
+    monkeypatch.setattr(pipeline_module, "template_review", reviews.get)
+    sent = _capture_sends(monkeypatch)
+
+    pipeline_module.run_pipeline(db_path=db_path)
+
+    assert [d[0] for d in sent["digest"]] == ["watchlist_alert"] and sent["token"] == [None]
 
 
 def test_a_utility_template_meta_relabelled_marketing_is_not_used(db_path, fake_resolve, monkeypatch):
@@ -626,6 +650,7 @@ def test_inside_the_window_the_digest_goes_out_as_text_not_a_template(db_path, f
     assert sent["digest"] == [] and sent["alert"] == []
     [(to, body)] = sent["text"]
     assert to == "+5511999999999"
+    assert sent["url"][0].startswith("https://filmbot-sp.duckdns.org/p/")
     assert body.startswith("Novos filmes das suas listas em cartaz (1 filme em 1 cinema):")
     assert "*Fake Venue*\n• *Cría cuervos*" in body
     conn = sqlite3.connect(db_path)

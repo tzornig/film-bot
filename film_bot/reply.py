@@ -20,10 +20,10 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from film_bot import digest
+from film_bot import digest, page
 from film_bot.matcher import find_new_matches
 from film_bot.models import Match, RawScreening, ResolvedScreening
-from film_bot.notifier import NotifierError, send_text
+from film_bot.notifier import NotifierError, send_page_text, send_text
 from film_bot.pipeline import digits, load_match_subscribers, record_notification, record_sent_message
 
 logger = logging.getLogger(__name__)
@@ -140,7 +140,11 @@ def reply_to_inbound(db_path: Path, from_number: str, today: date | None = None)
             matches, ids = current_matches(conn, subscriber["id"], today)
             body = digest.format_text(matches, REPLY_INTRO, today) if matches else NOTHING_ON
             try:
-                wamid = send_text(subscriber["whatsapp_number"], body)
+                if matches:
+                    url = page.page_url(page.ensure_token(conn, subscriber["id"]))
+                    wamid = send_page_text(subscriber["whatsapp_number"], body, url)
+                else:
+                    wamid = send_text(subscriber["whatsapp_number"], body)
             except NotifierError as exc:
                 logger.error("failed to answer subscriber %d: %s", subscriber["id"], exc)
                 return False

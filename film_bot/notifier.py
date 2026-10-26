@@ -60,6 +60,16 @@ SCREENING_DIGEST_TEMPLATE = "screening_digest"
 #   filme das suas listas entrasse em cartaz."
 # Only worth using while Meta keeps it UTILITY - see pipeline._digest_template.
 WATCHLIST_ALERT_TEMPLATE = "watchlist_alert"
+# watchlist_alert's body word for word, plus one URL button opening the subscriber's page
+# (page.py): Meta lets a URL button end in one variable, filled per message with the page token,
+# so the link stays hidden behind the button. Button text and base URL are part of the review -
+# changing either (a new PUBLIC_BASE_URL too) needs a new template. Submitted 2026-10-25 as
+# UTILITY, id 2069341253714463; used in place of watchlist_alert once approved as such
+# (pipeline._digest_template).
+WATCHLIST_ALERT_PAGE_TEMPLATE = "watchlist_alert_page"
+# Thomas's wording, 2026-10-25: neutral, so it can't read as a sales pitch, and within the
+# 20 characters a cta_url button allows (send_page_text) as well as a template's 25.
+PAGE_BUTTON_TEXT = "Abrir minha página"
 TEMPLATE_LANGUAGE = "pt_BR"
 
 
@@ -73,10 +83,12 @@ def send_digest(
     headline: str,
     client: httpx.Client | None = None,
     template: str = SCREENING_DIGEST_TEMPLATE,
+    page_token: str | None = None,
 ) -> str:
-    """Send one run's whole list of films as a single message, with screening_digest or
-    watchlist_alert (same placeholders). Returns the wamid Meta assigns."""
-    return _send_template(to_whatsapp_number, template, [film_list, headline], client=client)
+    """Send one run's whole list of films as a single message, with screening_digest,
+    watchlist_alert or watchlist_alert_page (same placeholders; the last also takes the
+    subscriber's page token for its button). Returns the wamid Meta assigns."""
+    return _send_template(to_whatsapp_number, template, [film_list, headline], client=client, url_suffix=page_token)
 
 
 def send_text(to_whatsapp_number: str, body: str, client: httpx.Client | None = None) -> str:
@@ -86,6 +98,21 @@ def send_text(to_whatsapp_number: str, body: str, client: httpx.Client | None = 
     return _send(
         to_whatsapp_number, {"type": "text", "text": {"body": body, "preview_url": False}}, client=client
     )
+
+
+def send_page_text(to_whatsapp_number: str, body: str, url: str, client: httpx.Client | None = None) -> str:
+    """Free-form text with a button opening `url` (an interactive cta_url message): the same
+    24-hour window as send_text applies, and the body is capped at 1024 characters. Returns
+    the wamid."""
+    message = {
+        "type": "interactive",
+        "interactive": {
+            "type": "cta_url",
+            "body": {"text": body},
+            "action": {"name": "cta_url", "parameters": {"display_text": PAGE_BUTTON_TEXT, "url": url}},
+        },
+    }
+    return _send(to_whatsapp_number, message, client=client)
 
 
 def template_review(template_name: str, client: httpx.Client | None = None) -> tuple[str, str] | None:
@@ -130,19 +157,17 @@ def _send_template(
     template_name: str,
     body_params: list[str],
     client: httpx.Client | None = None,
+    url_suffix: str | None = None,
 ) -> str:
+    components = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in body_params]}]
+    if url_suffix is not None:
+        # The variable end of the template's first (only) button's URL.
+        components.append(
+            {"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": url_suffix}]}
+        )
     message = {
         "type": "template",
-        "template": {
-            "name": template_name,
-            "language": {"code": TEMPLATE_LANGUAGE},
-            "components": [
-                {
-                    "type": "body",
-                    "parameters": [{"type": "text", "text": p} for p in body_params],
-                }
-            ],
-        },
+        "template": {"name": template_name, "language": {"code": TEMPLATE_LANGUAGE}, "components": components},
     }
     return _send(to_whatsapp_number, message, client=client)
 
