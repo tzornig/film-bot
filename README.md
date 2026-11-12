@@ -14,6 +14,10 @@ tying it all together with dedup via `notifications_sent`. Run it with
 `python scripts/run_pipeline.py` (add `--dry-run` to log matches instead of sending); not yet
 wired up to a recurring schedule (cron/systemd timer) on a real server.
 
+When a venue can't be read two runs in a row, the operator - `ALERT_WHATSAPP_NUMBER`, never a
+subscriber - gets one WhatsApp message saying which and why, and another once it reads again
+(`film_bot/health.py`).
+
 ## Venues being onboarded
 
 | Venue | Status |

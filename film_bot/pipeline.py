@@ -16,8 +16,8 @@ from pathlib import Path
 
 import httpx
 
-from film_bot import digest, listing_cleaner, page
-from film_bot.config import PROJECT_ROOT
+from film_bot import digest, health, listing_cleaner, page
+from film_bot.config import PROJECT_ROOT, settings
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
@@ -26,6 +26,7 @@ from film_bot.notifier import (
     SCREENING_ALERT_FOLLOWED_TEMPLATE,
     SCREENING_ALERT_TEMPLATE,
     SCREENING_DIGEST_TEMPLATE,
+    VENUE_ALERT_TEMPLATE,
     WATCHLIST_ALERT_PAGE_TEMPLATE,
     WATCHLIST_ALERT_TEMPLATE,
     NotifierError,
@@ -33,6 +34,8 @@ from film_bot.notifier import (
     send_followed_screening_alert,
     send_page_text,
     send_screening_alert,
+    send_text,
+    send_venue_alert,
     template_review,
     template_status,
 )
@@ -78,6 +81,11 @@ SCRAPERS: list[Scraper] = [
     SpcineScraper("ccsp", "Centro Cultural São Paulo", "Spcine CCSP"),
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
 ]
+
+# Venues that often have no films on at all, so listing nothing isn't a failure worth an alert
+# (Sesc 24 de Maio listed nothing 10-22..10-27; it has shown 5 films since September). A fetch
+# that errors still counts.
+MAY_LIST_NOTHING = {"sesc-consolacao", "sesc-pompeia", "sesc-avenida-paulista", "sesc-24-de-maio"}
 
 
 @dataclass
@@ -158,17 +166,34 @@ def _resolve(conn: sqlite3.Connection, title: str, year: int | None, director: s
     return result
 
 
-def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> list[ResolvedScreening]:
+def _failure_reason(exc: Exception) -> str:
+    """A scraper failure in a few words, for the operator's alert (health.py)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{exc.response.status_code} {exc.response.reason_phrase}".strip()
+    if isinstance(exc, httpx.TimeoutException):
+        return "timed out"
+    if isinstance(exc, httpx.ConnectError):
+        return "connection failed"
+    if isinstance(exc, httpx.HTTPError):
+        return type(exc).__name__
+    return f"scraper crashed: {type(exc).__name__}"
+
+
+def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> tuple[list[ResolvedScreening], str | None]:
+    """The venue's resolved screenings, and what went wrong reading it (None if nothing did)."""
     try:
         raw_screenings = scraper.fetch_screenings()
     except httpx.HTTPError as exc:
         logger.warning("scraper %s failed, skipping this run: %s", scraper.slug, exc)
-        return []
+        return [], _failure_reason(exc)
     if not raw_screenings:
         # A healthy venue almost never has literally zero listings - more likely its page
         # structure changed and the scraper needs fixing (see plan's "self-monitoring" step).
         logger.warning("scraper %s returned zero screenings", scraper.slug)
-        return []
+        if scraper.slug in MAY_LIST_NOTHING:
+            return [], None
+        # A relayed venue lists nothing when the Mac's copy is missing or over a week old.
+        return [], "nothing listed; Mac relay stopped?" if isinstance(scraper, RelayedScraper) else "nothing listed"
 
     raw_screenings = [cleaned for raw in raw_screenings for cleaned in listing_cleaner.clean(raw)]
 
@@ -203,7 +228,7 @@ def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> list[Reso
             )
         )
     conn.commit()
-    return resolved
+    return resolved, None
 
 
 def _sync_all_watchlists(conn: sqlite3.Connection) -> None:
@@ -582,6 +607,46 @@ def _digest_template() -> str | None:
     return SCREENING_DIGEST_TEMPLATE if status == "APPROVED" else None
 
 
+# The venue alert as free text, as sent_messages.template records it.
+TEXT_VENUE_ALERT = "text:venue_alert"
+
+
+def _alert_operator(conn: sqlite3.Connection, slugs: list[str], dry_run: bool) -> bool:
+    """Tell the operator - settings.alert_whatsapp_number, nobody else - about venues newly
+    failing or working again (health.py). Text while their window is open, else the venue_alert
+    template once Meta approves it; with neither, the alert waits for a later run, so it's only
+    marked as told once it has actually gone out."""
+    alert = health.pending_alert(conn, slugs)
+    if alert is None:
+        return False
+    line = health.format_line(alert)
+    number = settings.alert_whatsapp_number
+    if not number:
+        logger.warning("venue alert not sent, ALERT_WHATSAPP_NUMBER isn't set: %s", line)
+        return False
+    if dry_run:
+        logger.info("[dry-run] would send the venue alert: %s", line)
+        return False
+    try:
+        if window_open(conn, number):
+            wamid, template = send_text(number, health.format_text(alert)), TEXT_VENUE_ALERT
+        elif template_status(VENUE_ALERT_TEMPLATE) == "APPROVED":
+            wamid, template = send_venue_alert(number, line), VENUE_ALERT_TEMPLATE
+        else:
+            logger.warning(
+                "venue alert held until the window opens or %s is approved: %s", VENUE_ALERT_TEMPLATE, line
+            )
+            return False
+    except NotifierError as exc:
+        logger.error("failed to send the venue alert (%s): %s", line, exc)
+        return False
+    logger.info("sent the venue alert: %s (wamid=%s)", line, wamid)
+    row = conn.execute("SELECT id FROM subscribers WHERE whatsapp_number = ?", (number,)).fetchone()
+    record_sent_message(conn, wamid, row["id"] if row else None, template, line)
+    health.mark_sent(conn, alert)
+    return True
+
+
 def _by_subscriber(matches: list[Match]) -> list[list[Match]]:
     groups: dict[int, list[Match]] = {}
     for match in matches:
@@ -597,14 +662,17 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
         resolved_screenings: list[ResolvedScreening] = []
         for scraper in SCRAPERS:
             try:
-                resolved_screenings.extend(_scrape_and_resolve(conn, scraper))
-            except Exception:
+                screenings, problem = _scrape_and_resolve(conn, scraper)
+                resolved_screenings.extend(screenings)
+            except Exception as exc:
                 # Last-resort guard: whatever one venue's scraper/resolution does (a site changing
                 # its markup, an unexpected network error), the other venues' matches - and the
                 # notifications for them - still go out. A run that sends nothing is the worst
                 # outcome, since a missed screening can't be re-sent after the fact.
                 logger.exception("scraper %s raised, skipping this run", scraper.slug)
                 conn.rollback()
+                problem = _failure_reason(exc)
+            health.record(conn, scraper.slug, scraper.name, problem)
 
         _sync_all_watchlists(conn)
         _match_unresolved_against_watchlists(conn, resolved_screenings)
@@ -639,6 +707,12 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
                 sent += _notify_digest(conn, subscriber_matches, number, dry_run, digest_template)
             else:
                 sent += sum(_notify(conn, group, number, dry_run) for group in _group_matches(subscriber_matches))
+
+        # Last, so subscribers' messages never wait on it; and guarded, so it can't fail the run.
+        try:
+            _alert_operator(conn, [scraper.slug for scraper in SCRAPERS], dry_run)
+        except Exception:
+            logger.exception("the venue alert failed")
 
         return PipelineResult(
             screenings_seen=len(resolved_screenings), matches_found=len(matches), notifications_sent=sent

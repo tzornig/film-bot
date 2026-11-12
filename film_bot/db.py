@@ -163,6 +163,16 @@ CREATE TABLE IF NOT EXISTS film_details_fetched (
     film_id INTEGER PRIMARY KEY REFERENCES films(id) ON DELETE CASCADE,
     fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Whether each venue was read on recent runs, so the operator hears when one stops (health.py).
+CREATE TABLE IF NOT EXISTS venue_health (
+    venue_slug TEXT PRIMARY KEY,
+    venue_name TEXT NOT NULL,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,                -- the latest failure's short reason, e.g. "403 Forbidden"
+    last_ok_at TEXT,                -- UTC
+    alerted_down INTEGER NOT NULL DEFAULT 0  -- the operator has been told it's down
+);
 """
 
 

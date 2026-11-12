@@ -71,6 +71,14 @@ WATCHLIST_ALERT_PAGE_TEMPLATE = "watchlist_alert_page"
 # 20 characters a cta_url button allows (send_page_text) as well as a template's 25.
 PAGE_BUTTON_TEXT = "Abrir minha página"
 TEMPLATE_LANGUAGE = "pt_BR"
+# The operator's alert that a venue stopped (or restarted) being read - health.py, sent only to
+# settings.alert_whatsapp_number. {{1}} is health.format_line's one line. English, as it's only
+# for Thomas (his choice, 2026-11-12). Submitted 2026-11-12 as UTILITY, id 993584789912230:
+#   "film-bot status update on the cinemas it reads: {{1}} This is an automatic message from the
+#   film-bot server."
+# Until Meta approves it the alert only goes out as text, when the operator's window is open.
+VENUE_ALERT_TEMPLATE = "venue_alert"
+VENUE_ALERT_LANGUAGE = "en"
 
 
 class NotifierError(RuntimeError):
@@ -152,12 +160,20 @@ def _make_client(**kwargs: object) -> httpx.Client:
     return httpx.Client(timeout=15.0, **kwargs)  # type: ignore[arg-type]
 
 
+def send_venue_alert(to_whatsapp_number: str, summary: str, client: httpx.Client | None = None) -> str:
+    """The venue_alert template, with health.format_line's summary. Returns the wamid."""
+    return _send_template(
+        to_whatsapp_number, VENUE_ALERT_TEMPLATE, [summary], client=client, language=VENUE_ALERT_LANGUAGE
+    )
+
+
 def _send_template(
     to_whatsapp_number: str,
     template_name: str,
     body_params: list[str],
     client: httpx.Client | None = None,
     url_suffix: str | None = None,
+    language: str = TEMPLATE_LANGUAGE,
 ) -> str:
     components = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in body_params]}]
     if url_suffix is not None:
@@ -167,7 +183,7 @@ def _send_template(
         )
     message = {
         "type": "template",
-        "template": {"name": template_name, "language": {"code": TEMPLATE_LANGUAGE}, "components": components},
+        "template": {"name": template_name, "language": {"code": language}, "components": components},
     }
     return _send(to_whatsapp_number, message, client=client)
 
