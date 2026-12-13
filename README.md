@@ -13,8 +13,12 @@ It has run every day since September 2026 for its two users, my partner and me. 
 follows the other's watchlist, so a film on either list reaches both of us.
 
 <p align="center">
-  <img src="docs/page.png" width="380" alt="A subscriber's page: films from their watchlists showing in São Paulo, with each cinema and session">
+  <img src="docs/whatsapp.png" width="340" alt="A film-bot digest on WhatsApp: three films from a watchlist showing at Cinemateca Brasileira, each with its session, and an 'Abrir minha página' button">
+  &nbsp;
+  <img src="docs/page.png" width="340" alt="A subscriber's page: films from their watchlists showing in São Paulo, with each cinema and its sessions">
 </p>
+<p align="center"><sub>Left: the digest from the 13 December run. Right: the personal page behind its
+<i>Abrir minha página</i> (open my page) button.</sub></p>
 
 ## In numbers (13 December 2026)
 
