@@ -15,6 +15,7 @@ from film_bot import health
 from film_bot.db import get_connection, init_db
 from film_bot.models import RawScreening
 from film_bot.notifier import NotifierError
+from film_bot.scrapers.newsletter import NewsletterVenue
 from film_bot.scrapers.relay import RelayedScraper
 
 OPERATOR = "+5511911111111"
@@ -213,9 +214,14 @@ def test_without_an_operator_number_the_alert_is_only_logged(db_path, sends, mon
     assert "ALERT_WHATSAPP_NUMBER isn't set" in caplog.text
 
 
-def test_listing_nothing_fails_a_cinema_but_not_a_sesc_unit_that_rarely_shows_films(db_path, sends, monkeypatch):
+def test_listing_nothing_fails_a_cinema_but_not_one_read_from_the_newsletter(db_path, sends, monkeypatch):
     _open_window(db_path)
-    venues = [_Venue("cine-tutu", "Cine Tutu", []), _Venue("sesc-24-de-maio", "Sesc 24 de Maio", [])]
+
+    class _QuietNewsletter:
+        def screenings(self, slug):
+            return []
+
+    venues = [_Venue("cine-tutu", "Cine Tutu", []), NewsletterVenue("sesc-24-de-maio", "Sesc 24 de Maio", _QuietNewsletter())]
     _run(db_path, monkeypatch, *venues)
     _run(db_path, monkeypatch, *venues)
 

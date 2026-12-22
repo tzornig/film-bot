@@ -21,7 +21,7 @@ from film_bot.config import PROJECT_ROOT, settings
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
-from film_bot.models import Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
+from film_bot.models import NEWSLETTER, Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
 from film_bot.notifier import (
     SCREENING_ALERT_FOLLOWED_TEMPLATE,
     SCREENING_ALERT_TEMPLATE,
@@ -44,9 +44,9 @@ from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cine_marquise import CineMarquiseScraper
 from film_bot.scrapers.cine_tutu import CineTutuScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
-from film_bot.scrapers.cinesesc import CineSescScraper, SescScraper
 from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
 from film_bot.scrapers.ims import ImsScraper
+from film_bot.scrapers.newsletter import Newsletter, NewsletterSilent, NewsletterVenue
 from film_bot.scrapers.relay import RELAY_DIR, RelayedScraper
 from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
@@ -60,17 +60,23 @@ def _relayed(scraper: Scraper) -> RelayedScraper:
     return RelayedScraper(scraper, PROJECT_ROOT / RELAY_DIR / f"{scraper.slug}.json")
 
 
+# Cinema em SP: all there is for the Sesc units, and every other venue's backup. Fetched once per run.
+NEWSLETTER_FEED = Newsletter()
+
+
 # Add each new venue scraper here as it's built (see README's venue table for what's left).
 SCRAPERS: list[Scraper] = [
     # These three 403 the VPS's datacenter IP, so there they read the copy the Mac relays daily;
     # on the Mac (and if a venue ever unblocks the VPS) the live fetch is used instead. relay.py.
     _relayed(CinematecaScraper()),
-    CineSescScraper(),
-    # Other Sesc units that screen films now and then, chosen by Thomas on 2026-09-18.
-    SescScraper("sesc-consolacao", "Sesc Consolação", "53"),
-    SescScraper("sesc-pompeia", "Sesc Pompeia", "61"),
-    SescScraper("sesc-avenida-paulista", "Sesc Avenida Paulista", "43"),
-    SescScraper("sesc-24-de-maio", "Sesc 24 de Maio", "2"),
+    # Sesc has blocked its API to automated requests since 2026-11-06 and said it won't open it, so
+    # these no longer ask it (scrapers/cinesesc.py did). The other units screen films now and then;
+    # Thomas chose them on 2026-09-18.
+    NewsletterVenue("cinesesc", "CineSesc", NEWSLETTER_FEED),
+    NewsletterVenue("sesc-consolacao", "Sesc Consolação", NEWSLETTER_FEED),
+    NewsletterVenue("sesc-pompeia", "Sesc Pompeia", NEWSLETTER_FEED),
+    NewsletterVenue("sesc-avenida-paulista", "Sesc Avenida Paulista", NEWSLETTER_FEED),
+    NewsletterVenue("sesc-24-de-maio", "Sesc 24 de Maio", NEWSLETTER_FEED),
     _relayed(BelasArtesScraper()),
     _relayed(ImsScraper()),
     CineMarquiseScraper(),
@@ -81,12 +87,6 @@ SCRAPERS: list[Scraper] = [
     SpcineScraper("ccsp", "Centro Cultural São Paulo", "Spcine CCSP"),
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
 ]
-
-# Venues that often have no films on at all, so listing nothing isn't a failure worth an alert
-# (Sesc 24 de Maio listed nothing 10-22..10-27; it has shown 5 films since September). A fetch
-# that errors still counts.
-MAY_LIST_NOTHING = {"sesc-consolacao", "sesc-pompeia", "sesc-avenida-paulista", "sesc-24-de-maio"}
-
 
 @dataclass
 class PipelineResult:
@@ -125,13 +125,13 @@ def _upsert_screening(conn: sqlite3.Connection, venue_id: int, film_id: int | No
     end = raw.run_end_date.isoformat() if raw.run_end_date else None
     conn.execute(
         "INSERT INTO screenings "
-        "(venue_id, film_id, raw_title, run_start_date, run_end_date, showtimes, detail_url, dedup_key) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "(venue_id, film_id, raw_title, run_start_date, run_end_date, showtimes, detail_url, source, dedup_key) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(dedup_key) DO UPDATE SET "
         "film_id = excluded.film_id, run_start_date = excluded.run_start_date, "
         "run_end_date = excluded.run_end_date, showtimes = excluded.showtimes, "
         "detail_url = excluded.detail_url",
-        (venue_id, film_id, raw.raw_title, start, end, showtimes_json, raw.detail_url, dedup_key),
+        (venue_id, film_id, raw.raw_title, start, end, showtimes_json, raw.detail_url, raw.source, dedup_key),
     )
     return conn.execute("SELECT id FROM screenings WHERE dedup_key = ?", (dedup_key,)).fetchone()["id"]
 
@@ -168,6 +168,8 @@ def _resolve(conn: sqlite3.Connection, title: str, year: int | None, director: s
 
 def _failure_reason(exc: Exception) -> str:
     """A scraper failure in a few words, for the operator's alert (health.py)."""
+    if isinstance(exc, NewsletterSilent):
+        return str(exc)
     if isinstance(exc, httpx.HTTPStatusError):
         return f"{exc.response.status_code} {exc.response.reason_phrase}".strip()
     if isinstance(exc, httpx.TimeoutException):
@@ -179,23 +181,53 @@ def _failure_reason(exc: Exception) -> str:
     return f"scraper crashed: {type(exc).__name__}"
 
 
-def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> tuple[list[ResolvedScreening], str | None]:
-    """The venue's resolved screenings, and what went wrong reading it (None if nothing did)."""
+def _scrape(scraper: Scraper) -> tuple[list[RawScreening], str | None]:
+    """The venue's listings, and what went wrong reading its own site (None if nothing did) - in
+    which case the listings are what the newsletter has for it, if anything."""
+    if isinstance(scraper, NewsletterVenue):
+        try:
+            # Often empty, and rightly: an issue covers two or three days.
+            return scraper.fetch_screenings(), None
+        except Exception as exc:
+            logger.warning("the newsletter has nothing for %s: %s", scraper.slug, exc)
+            return [], _failure_reason(exc)
     try:
         raw_screenings = scraper.fetch_screenings()
-    except httpx.HTTPError as exc:
-        logger.warning("scraper %s failed, skipping this run: %s", scraper.slug, exc)
-        return [], _failure_reason(exc)
-    if not raw_screenings:
+        if raw_screenings:
+            return raw_screenings, None
         # A healthy venue almost never has literally zero listings - more likely its page
         # structure changed and the scraper needs fixing (see plan's "self-monitoring" step).
         logger.warning("scraper %s returned zero screenings", scraper.slug)
-        if scraper.slug in MAY_LIST_NOTHING:
-            return [], None
         # A relayed venue lists nothing when the Mac's copy is missing or over a week old.
-        return [], "nothing listed; Mac relay stopped?" if isinstance(scraper, RelayedScraper) else "nothing listed"
+        problem = "nothing listed; Mac relay stopped?" if isinstance(scraper, RelayedScraper) else "nothing listed"
+    except httpx.HTTPError as exc:
+        logger.warning("scraper %s failed: %s", scraper.slug, exc)
+        problem = _failure_reason(exc)
+    except Exception as exc:
+        logger.exception("scraper %s raised", scraper.slug)
+        problem = _failure_reason(exc)
 
-    raw_screenings = [cleaned for raw in raw_screenings for cleaned in listing_cleaner.clean(raw)]
+    try:
+        from_newsletter = NEWSLETTER_FEED.screenings(scraper.slug)
+    except Exception as exc:
+        logger.warning("no newsletter to stand in for %s: %s", scraper.slug, exc)
+        return [], problem
+    if from_newsletter:
+        logger.info("%s: %d film(s) from the newsletter instead", scraper.slug, len(from_newsletter))
+        problem += "; using the newsletter"
+    return from_newsletter, problem
+
+
+def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> tuple[list[ResolvedScreening], str | None]:
+    """The venue's resolved screenings, and what went wrong reading its own site (None if nothing did)."""
+    raw_screenings, problem = _scrape(scraper)
+    if not raw_screenings:
+        return [], problem
+
+    # The newsletter prints plain titles, each with its year and director: nothing to clean.
+    raw_screenings = [
+        cleaned for raw in raw_screenings for cleaned in ([raw] if raw.source == NEWSLETTER else listing_cleaner.clean(raw))
+    ]
 
     venue_id = _upsert_venue(conn, scraper.slug, scraper.name)
     resolved: list[ResolvedScreening] = []
@@ -228,7 +260,7 @@ def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> tuple[lis
             )
         )
     conn.commit()
-    return resolved, None
+    return resolved, problem
 
 
 def _sync_all_watchlists(conn: sqlite3.Connection) -> None:
@@ -349,6 +381,33 @@ def load_match_subscribers(conn: sqlite3.Connection) -> list[MatchSubscriber]:
 def already_notified(conn: sqlite3.Connection) -> set[tuple[int, int]]:
     rows = conn.execute("SELECT subscriber_id, screening_id FROM notifications_sent").fetchall()
     return {(row["subscriber_id"], row["screening_id"]) for row in rows}
+
+
+# A film is still the same run at a cinema if its last session there was at most this long before.
+SAME_RUN_GAP = timedelta(days=10)
+
+
+def _drop_already_told(conn: sqlite3.Connection, matches: list[Match]) -> list[Match]:
+    """Leave out a run the subscriber already heard about from the other source, or from an earlier
+    issue of the newsletter: each issue lists the next few days of a run that may last weeks, under
+    its own row, and a venue's own site names and dates the same run differently again."""
+    kept = []
+    for match in matches:
+        row = conn.execute("SELECT venue_id, film_id, source FROM screenings WHERE id = ?", (match.screening_id,)).fetchone()
+        others = conn.execute(
+            "SELECT s.source, COALESCE(s.run_end_date, s.run_start_date) AS last_day, n.screening_id IS NOT NULL AS told FROM screenings s "
+            "LEFT JOIN notifications_sent n ON n.screening_id = s.id AND n.subscriber_id = ? "
+            "WHERE s.venue_id = ? AND s.film_id = ? AND s.id != ?",
+            (match.subscriber_id, row["venue_id"], row["film_id"], match.screening_id),
+        ).fetchall()
+        since = ((match.run_start_date or date.today()) - SAME_RUN_GAP).isoformat()
+        # Two listings on the venue's own site are two runs, as ever.
+        others = [o for o in others if NEWSLETTER in (row["source"], o["source"])]
+        if any(o["told"] for o in others) and any((o["last_day"] or "") >= since for o in others):
+            logger.info("%s at %s: already told of this run", match.film_title, match.venue_name)
+            continue
+        kept.append(match)
+    return kept
 
 
 _WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
@@ -657,13 +716,28 @@ def _by_subscriber(matches: list[Match]) -> list[list[Match]]:
     return list(groups.values())
 
 
-def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> PipelineResult:
+def _newsletter_venues(conn: sqlite3.Connection) -> list[Scraper]:
+    """What a newsletter-only pass reads: the venues that have no other source, and those whose own
+    site the last full run couldn't read."""
+    down = {row["venue_slug"] for row in conn.execute("SELECT venue_slug FROM venue_health WHERE consecutive_failures > 0")}
+    return [
+        s if isinstance(s, NewsletterVenue) else NewsletterVenue(s.slug, s.name, NEWSLETTER_FEED)
+        for s in SCRAPERS
+        if isinstance(s, NewsletterVenue) or s.slug in down
+    ]
+
+
+def run_pipeline(dry_run: bool = False, db_path: Path | None = None, newsletter_only: bool = False) -> PipelineResult:
     """Run one full pipeline pass. `dry_run=True` logs matches instead of sending WhatsApp
-    messages or recording them as notified (see plan's manual-dry-run verification step)."""
+    messages or recording them as notified (see plan's manual-dry-run verification step).
+
+    `newsletter_only=True` is the lighter pass later in the day: most issues come out after the
+    morning run and already list that evening's sessions. It visits no cinema's site and leaves
+    watchlists, venue health and the operator's alert to the morning."""
     init_db(db_path)
     with get_connection(db_path) as conn:
         resolved_screenings: list[ResolvedScreening] = []
-        for scraper in SCRAPERS:
+        for scraper in _newsletter_venues(conn) if newsletter_only else SCRAPERS:
             try:
                 screenings, problem = _scrape_and_resolve(conn, scraper)
                 resolved_screenings.extend(screenings)
@@ -675,9 +749,11 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
                 logger.exception("scraper %s raised, skipping this run", scraper.slug)
                 conn.rollback()
                 problem = _failure_reason(exc)
-            health.record(conn, scraper.slug, scraper.name, problem)
+            if not newsletter_only:
+                health.record(conn, scraper.slug, scraper.name, problem)
 
-        _sync_all_watchlists(conn)
+        if not newsletter_only:
+            _sync_all_watchlists(conn)
         _match_unresolved_against_watchlists(conn, resolved_screenings)
         _resolve_by_original_title_hints(conn, resolved_screenings)
 
@@ -689,6 +765,7 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
 
         match_subscribers = load_match_subscribers(conn)
         matches = find_new_matches(resolved_screenings, match_subscribers, already_notified(conn))
+        matches = _drop_already_told(conn, matches)
         logger.info("%d new match(es) found across %d screening(s)", len(matches), len(resolved_screenings))
 
         # Each subscriber gets one message: free text while their 24-hour window is open (no
@@ -718,10 +795,11 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
                 sent += sum(_notify(conn, group, number, dry_run) for group in _group_matches(subscriber_matches))
 
         # Last, so subscribers' messages never wait on it; and guarded, so it can't fail the run.
-        try:
-            alert_operator(conn, dry_run)
-        except Exception:
-            logger.exception("the venue alert failed")
+        if not newsletter_only:
+            try:
+                alert_operator(conn, dry_run)
+            except Exception:
+                logger.exception("the venue alert failed")
 
         return PipelineResult(
             screenings_seen=len(resolved_screenings), matches_found=len(matches), notifications_sent=sent

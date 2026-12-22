@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     run_end_date TEXT,
     showtimes TEXT,                 -- JSON list of ISO datetimes
     detail_url TEXT,
+    source TEXT,                    -- 'newsletter' when not read from the venue's own site
     first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
     -- Identifies one distinct "run" of a film at a venue, so re-scraping the same listing
     -- updates it in place instead of creating a duplicate (and re-notifying about it).
@@ -211,6 +212,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # Alerts sent before this column weren't checked for delivery, and every one had been
         # dropped by Meta (131049): nobody has been told about any venue yet.
         conn.execute("UPDATE venue_health SET alerted_down = 0")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(screenings)")}
+    if "source" not in columns:
+        conn.execute("ALTER TABLE screenings ADD COLUMN source TEXT")
     # ALTER TABLE can't add a UNIQUE column; an index does the same job (NULLs never collide).
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS subscribers_page_token ON subscribers (page_token)")
 

@@ -88,3 +88,10 @@ def test_an_empty_listing_is_never_uploaded_nor_retried(uploads):
 
     assert relay_venues.relay([_Venue("cinemateca", [])], "host", sleep=waits.append) == ["cinemateca"]
     assert uploads == [] and waits == []
+
+
+def test_the_newsletters_feed_is_relayed_as_it_comes(uploads, monkeypatch):
+    monkeypatch.setattr(relay_venues.newsletter, "fetch_live", lambda: "<rss/>")
+
+    assert relay_venues.relay([relay_venues.FEED, _Venue("ims", _listing("ims"))], "host", sleep=lambda _: None) == []
+    assert uploads == ["newsletter.xml", "ims.json"]

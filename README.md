@@ -54,6 +54,13 @@ Letterboxd watchlists ──scrape──▶ film ids ─────────
   title TMDB has for each of those films (Portuguese, original, English and alternative titles),
   using year and director as corroboration (`film_bot/watchlist_match.py`). Reading the year and
   original title from Cinemateca's detail pages also removed two false matches found in live data.
+- **Some venues can't be read at all.** Sesc blocks automated requests, and doesn't offer another
+  way in. Its five cinemas are read from [Cinema em SP](https://cinemaemsp.substack.com/), a
+  newsletter of the city's repertory screenings, through its public RSS feed. The same feed stands in
+  for any other venue on days its own site fails. It covers two or three days at a time and comes
+  out during the day, so two lighter runs look for new issues after the morning one. Its host
+  challenges servers too, so the feed takes the relay described next
+  (`film_bot/scrapers/newsletter.py`).
 - **Some venues block servers.** Cinemateca (behind a Cloudflare challenge), Belas Artes and IMS
   refuse requests from datacenter IP addresses but serve a home connection normally. A relay on a
   home machine scrapes them each evening and uploads the result. The server tries each venue live
@@ -79,7 +86,7 @@ Letterboxd watchlists ──scrape──▶ film ids ─────────
 | Venue | Source |
 |---|---|
 | Cinemateca Brasileira | Its own events API, plus detail pages for year and original title |
-| CineSesc, Sesc Consolação, Pompeia, Avenida Paulista, 24 de Maio | Sesc's programme API, one scraper per unit |
+| CineSesc, Sesc Consolação, Pompeia, Avenida Paulista, 24 de Maio | The [Cinema em SP](https://cinemaemsp.substack.com/) newsletter |
 | Cine Belas Artes | Its own site: the regular programme parsed in code, special events read by an LLM and verified |
 | IMS Paulista | IMS's programme API |
 | CinUSP Paulo Emílio, CinUSP Maria Antônia | CinUSP's site, one page per film |
@@ -101,9 +108,8 @@ HTTPS. One process serves the webhook and the personal pages.
 
 ## Status
 
-This is a personal project in daily use by two people, and it isn't open for sign-ups. Known gaps:
-Sesc's API has refused automated requests since November 2026, so the bot flags it and carries on
-with the other venues. The personal page is deliberately bare while its design is worked out.
+This is a personal project in daily use by two people, and it isn't open for sign-ups. Known gap:
+Sesc's sessions are only known two or three days ahead, as they come from the newsletter.
 
 ## Running it
 
@@ -117,7 +123,7 @@ python scripts/run_pipeline.py --dry-run    # logs matches instead of sending th
 
 ## Layout
 
-- `film_bot/scrapers/`: one module per venue, plus the relay
+- `film_bot/scrapers/`: one module per venue, plus the relay and the newsletter
 - `film_bot/tmdb.py`, `film_bot/watchlist_match.py`: turning listings into films
 - `film_bot/letterboxd.py`, `film_bot/sync.py`: watchlists
 - `film_bot/matcher.py`, `film_bot/digest.py`, `film_bot/notifier.py`: matching and WhatsApp messages

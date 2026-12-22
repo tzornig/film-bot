@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Uploads the newsletter's feed (film_bot/scrapers/newsletter.py) from the Mac, a quarter of an hour
+     before the VPS looks for a new issue (film-bot-newsletter.timer). The nightly venue relay does too.
+     Install: cp to ~/Library/LaunchAgents/ and `launchctl load` it. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.filmbot.newsletter-relay</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/anaconda3/envs/film-bot/bin/python3</string>
+		<string>scripts/relay_venues.py</string>
+		<string>--newsletter-only</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/thomas/code/film-bot</string>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Hour</key>
+			<integer>12</integer>
+			<key>Minute</key>
+			<integer>45</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>17</integer>
+			<key>Minute</key>
+			<integer>15</integer>
+		</dict>
+	</array>
+	<key>StandardOutPath</key>
+	<string>/Users/thomas/Library/Logs/film-bot/newsletter-relay.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/thomas/Library/Logs/film-bot/newsletter-relay.log</string>
+</dict>
+</plist>

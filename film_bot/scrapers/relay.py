@@ -32,9 +32,9 @@ _DATE_FIELDS = {"run_start_date", "run_end_date"}
 RELAY_DIR = "data/relay"
 
 
-def remote_path_for(slug: str) -> str:
+def remote_path_for(slug: str, suffix: str = "json") -> str:
     """Where scripts/relay_venues.py uploads a venue, and RelayedScraper reads it on the VPS."""
-    return f"/opt/film-bot/{RELAY_DIR}/{slug}.json"
+    return f"/opt/film-bot/{RELAY_DIR}/{slug}.{suffix}"
 
 
 def to_json(screenings: list[RawScreening], fetched_at: datetime | None = None) -> str:

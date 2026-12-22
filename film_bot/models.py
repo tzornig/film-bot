@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+# RawScreening.source for a session read from Cinema em SP (scrapers/newsletter.py).
+NEWSLETTER = "newsletter"
+
 
 @dataclass
 class RawScreening:
@@ -43,6 +46,8 @@ class RawScreening:
     # trusted ahead of the listing's own title (an LLM swaps in an older film by the same director
     # for recent ones - "O Convite" came back as "Don't Worry Darling" in testing).
     original_title_hint: str | None = None
+    # Where it was read when that isn't the venue's own site (NEWSLETTER), else None.
+    source: str | None = None
 
     def dedup_key(self) -> str:
         """Stable key identifying this run, so re-scraping it updates in place, not duplicates."""

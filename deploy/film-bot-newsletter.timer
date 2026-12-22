@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for new issues of the newsletter after the morning run
+
+[Timer]
+# Of 20 issues, none was out by 08:00, 14 by 13:00 and 19 by 17:30 (November-December 2026).
+OnCalendar=*-*-* 13:00:00
+OnCalendar=*-*-* 17:30:00
+
+[Install]
+WantedBy=timers.target

@@ -274,3 +274,15 @@ def test_cards_are_fetched_once_for_watchlist_films_now_showing(db_path, monkeyp
         assert film_card.ensure_cards(conn, TODAY) == 1  # the one that failed
         assert film_card.ensure_cards(conn, TODAY) == 0
     assert sorted(asked) == [77, 77, 331482]
+
+
+def test_a_session_from_the_newsletter_says_so_and_sescs_own_programme_is_linked():
+    match = _match(1, "CineSesc", WHEN)
+    match.detail_url = "https://cinemaemsp.substack.com/p/programacao"
+
+    for group in (page.BY_FILM, page.BY_CINEMA):
+        body = page.render("Thomas", [match], TODAY, group=group)
+        assert "ter 20/10 19h30 (via Cinema em SP)" in body
+        assert 'href="https://www.sescsp.org.br/programacao/?id=52&amp;unidade=CineSesc"' in body
+    # The link to the programme matters most when nothing is on.
+    assert "unidade=CineSesc" in page.render("Thomas", [], TODAY)

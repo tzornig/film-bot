@@ -1,5 +1,8 @@
 """Scraper for CineSesc, Sesc São Paulo's cinema - and for the film sessions of other Sesc units.
 
+Not in use since 2026-12-21: the API below has refused automated requests since 2026-11-06, and Sesc
+answered that it offers no access for them. scrapers/newsletter.py covers these venues instead.
+
 Sesc runs every unit's programming (cinemas, theaters, courses, exhibitions...) through one
 custom WordPress "atividades" (activities) API, filterable by unit id. CineSesc's own unit id
 (52) comes from `data-unit-id="52"` on https://www.sescsp.org.br/unidades/cinesesc/. Verified

@@ -77,7 +77,7 @@ def upcoming_screenings(
     moved has an older row for the same run, which would otherwise be listed twice.
     """
     rows = conn.execute(
-        "SELECT s.id, s.raw_title, s.run_start_date, s.run_end_date, s.showtimes, s.detail_url, "
+        "SELECT s.id, s.raw_title, s.run_start_date, s.run_end_date, s.showtimes, s.detail_url, s.source, "
         "v.id AS venue_id, v.slug, v.name, f.id AS film_id, f.tmdb_id, f.canonical_title "
         "FROM screenings s JOIN venues v ON v.id = s.venue_id JOIN films f ON f.id = s.film_id "
         "WHERE COALESCE(s.run_end_date, s.run_start_date) >= ? ORDER BY s.id",
@@ -109,7 +109,8 @@ def upcoming_screenings(
 
     screenings, ids = [], {}
     for entry in merged.values():
-        latest = entry["rows"][-1]
+        # Named and linked as on the venue's own site, when any of it was read there.
+        latest = ([row for row in entry["rows"] if not row["source"]] or entry["rows"])[-1]
         screenings.append(
             ResolvedScreening(
                 screening_id=latest["id"],
@@ -121,6 +122,7 @@ def upcoming_screenings(
                     raw_title=latest["raw_title"],
                     showtimes=sorted(entry["showtimes"]),
                     detail_url=latest["detail_url"],
+                    source=latest["source"],
                     run_start_date=entry["start"],
                     run_end_date=entry["end"],
                 ),

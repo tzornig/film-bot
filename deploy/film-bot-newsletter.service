@@ -1,0 +1,22 @@
+[Unit]
+Description=film-bot: look for new issues of the newsletter, for the cinemas that depend on it
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=filmbot
+Group=filmbot
+WorkingDirectory=/opt/film-bot
+ExecStart=/opt/film-bot/.venv/bin/python scripts/run_pipeline.py --newsletter-only
+TimeoutStartSec=10min
+
+# The DB and .env hold real phone numbers and a permanent WhatsApp token.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/film-bot/data
+
+[Install]
+WantedBy=multi-user.target

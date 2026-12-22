@@ -11,8 +11,10 @@ git ls-files -z | rsync -rlptz --from0 --files-from=- ./ "$HOST:/opt/film-bot/"
 # relative path-hook entry against the working directory (PermissionError, seen 2026-10-25).
 ssh "$HOST" 'cd /opt/film-bot && chown -R filmbot:filmbot /opt/film-bot &&
   cp /opt/film-bot/deploy/film-bot.service /opt/film-bot/deploy/film-bot.timer \
+     /opt/film-bot/deploy/film-bot-newsletter.service /opt/film-bot/deploy/film-bot-newsletter.timer \
      /opt/film-bot/deploy/film-bot-webhook.service /etc/systemd/system/ &&
   systemctl daemon-reload &&
+  systemctl enable -q --now film-bot-newsletter.timer &&
   sudo -u filmbot /opt/film-bot/.venv/bin/pip install -q -e "/opt/film-bot[dev]" &&
   systemctl try-restart film-bot-webhook.service &&
   if [ -d /etc/caddy ]; then cp /opt/film-bot/deploy/Caddyfile /etc/caddy/Caddyfile && systemctl reload caddy; fi'

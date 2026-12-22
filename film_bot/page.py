@@ -25,6 +25,7 @@ from film_bot import digest
 from film_bot.config import settings
 from film_bot.film_card import FilmCard
 from film_bot.models import Match
+from film_bot.scrapers import newsletter
 
 PAGE_PREFIX = "/p/"
 TOKEN_BYTES = 16
@@ -66,6 +67,13 @@ select { font: inherit; padding: 0.4em; min-height: 44px; }
 footer { margin: 3em 0 1em; font-size: 0.8em; }
 """
 NEW = '<span class="novo">novo</span>'
+NEWSLETTER_BASE = newsletter.FEED_URL.removesuffix("feed")
+SESC_PROGRAMME_URL = "https://www.sescsp.org.br/programacao/?id=52&unidade=CineSesc"
+# Why CineSesc shows only the next few days, and where to see further ahead.
+SESC_NOTE = (
+    f'CineSesc: só os próximos dias, pela newsletter <a href="{NEWSLETTER_BASE}">{newsletter.NAME}</a>. '
+    f'<a href="{html.escape(SESC_PROGRAMME_URL)}">Programação completa no site do Sesc</a>'
+)
 
 NOTHING_ON = "Nenhum filme das suas listas está em cartaz agora nos cinemas que acompanho."
 NOTHING_ON_LIST = "Nenhum filme desta lista está em cartaz agora nos cinemas que acompanho."
@@ -109,6 +117,10 @@ def recently_sent(conn: sqlite3.Connection, subscriber_id: int, now: datetime | 
 def _link(url: str | None) -> str | None:
     # Some sources hand back junk where a link should be (an IMS permalink came back as "0").
     return url if url and url.startswith(("https://", "http://")) else None
+
+
+def _credit(url: str | None) -> str:
+    return f" (via {newsletter.NAME})" if url and url.startswith(NEWSLETTER_BASE) else ""
 
 
 def _title(match: Match, link: str | None = None) -> str:
@@ -195,7 +207,7 @@ def _by_film(matches: list[Match], today: date, new: set[int], cards: dict[int, 
             venue = html.escape(run.venue_name)
             venue = f'<a class="venue" href="{html.escape(link)}">{venue}</a>' if link else f'<span class="venue">{venue}</span>'
             # The cinema sits on its own line once styled; the separator is for the bare page.
-            when = html.escape(digest.sessions(run, today, max_listed_days=MAX_LISTED_DAYS))
+            when = html.escape(digest.sessions(run, today, max_listed_days=MAX_LISTED_DAYS)) + _credit(link)
             body.append(f'<li>{venue}<span class="sep"> - </span>{when}</li>')
         body.append("</ul>")
         parts += _film(cards.get(first.tmdb_id), body)
@@ -212,7 +224,7 @@ def _by_cinema(matches: list[Match], today: date, new: set[int], cards: dict[int
                 NEW if match.screening_id in new else "",
                 html.escape(digest.source(match)),
             ]
-            when = html.escape(digest.sessions(match, today, max_listed_days=MAX_LISTED_DAYS))
+            when = html.escape(digest.sessions(match, today, max_listed_days=MAX_LISTED_DAYS)) + _credit(match.detail_url)
             parts += _film(cards.get(match.tmdb_id), [f"<div>{_line(fields)}</div>", f"<div>{when}</div>"])
     return parts
 
@@ -259,6 +271,7 @@ def render(
     else:
         parts.append(_switch(group, shown_list))
         parts += (_by_film if group == BY_FILM else _by_cinema)(matches, today, new, cards)
-        parts.append(f"<footer>{esc(TMDB_NOTICE)}</footer>")
+    notice = f"<p>{esc(TMDB_NOTICE)}</p>" if matches else ""
+    parts.append(f"<footer><p>{SESC_NOTE}</p>{notice}</footer>")
     parts += ["</body>", "</html>"]
     return "\n".join(parts) + "\n"
