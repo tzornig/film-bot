@@ -2,7 +2,7 @@
 
 Cinemateca, Belas Artes and IMS all answer 403 to the VPS's datacenter IP but fine to a
 Brazilian home connection (checked 2026-09-22). Runs on the Mac under a LaunchAgent
-(deploy/com.filmbot.venue-relay.plist) daily at 07:30; the VPS pipeline reads the files -
+(deploy/com.filmbot.venue-relay.plist) daily at 22:00; the VPS pipeline reads the files -
 see film_bot/scrapers/relay.py.
 
 Run with: python scripts/relay_venues.py [--host root@62.238.18.100]
@@ -13,8 +13,11 @@ from __future__ import annotations
 import argparse
 import logging
 import subprocess
+import time
+from typing import Callable
 
 from film_bot.logs import setup_logging
+from film_bot.scrapers.base import Scraper
 from film_bot.scrapers.belas_artes import BelasArtesScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.ims import ImsScraper
@@ -24,6 +27,10 @@ logger = logging.getLogger(__name__)
 
 RELAYED = [CinematecaScraper(), BelasArtesScraper(), ImsScraper()]
 
+# Seconds before each new try at the venues that failed. What goes wrong passes on its own: the
+# Mac has just woken and has no network yet, a site times out, the VPS resets the SSH connection.
+RETRY_WAITS = (30, 120, 300)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -31,25 +38,53 @@ def main() -> None:
     args = parser.parse_args()
     setup_logging()
 
-    failed = []
-    for scraper in RELAYED:
-        try:
-            screenings = scraper.fetch_screenings()
-        except Exception as exc:
-            # One venue being down is no reason to skip the others - and the VPS keeps that
-            # venue's last good copy until it's a week old.
-            logger.warning("%s failed, keeping its last relayed copy: %s", scraper.slug, exc)
-            failed.append(scraper.slug)
-            continue
-        if not screenings:
-            logger.warning("%s returned no screenings, keeping its last relayed copy", scraper.slug)
-            failed.append(scraper.slug)
-            continue
-        _upload(args.host, remote_path_for(scraper.slug), to_json(screenings))
-        print(f"Uploaded {len(screenings)} {scraper.slug} screening(s) to {args.host}")
-
+    failed = relay(RELAYED, args.host)
     if failed:
         raise SystemExit(f"could not relay: {', '.join(failed)}")
+
+
+def relay(scrapers: list[Scraper], host: str, sleep: Callable[[float], None] = time.sleep) -> list[str]:
+    """Scrape and upload each venue, trying the ones that fail again after each of RETRY_WAITS.
+    One venue failing never stops the others. Returns the slugs that never made it; the VPS
+    keeps their last good copy until it's a week old."""
+    payloads: dict[str, str] = {}  # scraped but not uploaded yet, so a retry doesn't scrape again
+    empty: list[str] = []
+    waiting = list(scrapers)
+    for wait in (0, *RETRY_WAITS):
+        if wait:
+            logger.info("trying again in %ds: %s", wait, ", ".join(s.slug for s in waiting))
+            sleep(wait)
+        still_waiting = []
+        for scraper in waiting:
+            try:
+                if scraper.slug not in payloads:
+                    screenings = scraper.fetch_screenings()
+                    if not screenings:
+                        logger.warning("%s returned no screenings, keeping its last relayed copy", scraper.slug)
+                        empty.append(scraper.slug)
+                        continue
+                    payloads[scraper.slug] = to_json(screenings)
+                    logger.info("%s: %d screening(s) scraped", scraper.slug, len(screenings))
+                _upload(host, remote_path_for(scraper.slug), payloads[scraper.slug])
+            except Exception as exc:
+                step = "upload" if scraper.slug in payloads else "scrape"
+                logger.warning("%s: %s failed: %s", scraper.slug, step, _reason(exc))
+                still_waiting.append(scraper)
+                continue
+            logger.info("%s uploaded to %s", scraper.slug, host)
+        waiting = still_waiting
+        if not waiting:
+            break
+    return empty + [s.slug for s in waiting]
+
+
+def _reason(exc: Exception) -> str:
+    """subprocess's own messages spell out the whole ssh command; ssh has already said why."""
+    if isinstance(exc, subprocess.CalledProcessError):
+        return f"ssh exited with {exc.returncode}"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"ssh took over {exc.timeout:.0f}s"
+    return str(exc) or type(exc).__name__
 
 
 def _upload(host: str, remote_path: str, payload: str) -> None:
