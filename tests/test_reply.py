@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 from datetime import date, datetime
@@ -157,3 +158,63 @@ def test_a_failed_answer_records_nothing(db_path, monkeypatch):
     conn = _db(db_path)
     assert conn.execute("SELECT COUNT(*) FROM notifications_sent").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM sent_messages").fetchone()[0] == 0
+
+
+def test_todays_sessions_that_already_started_are_left_out(db_path, sent):
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-17", "2026-10-18", ["2026-10-17T14:00:00", "2026-10-17T21:00:00", "2026-10-18T16:00:00"])
+    # Its only session is over: not listed at all.
+    _screening(db_path, 12, 1, "2026-10-17", "2026-10-17", ["2026-10-17T15:00:00"], venue_id=2)
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", now=datetime(2026, 10, 17, 18, 0))
+
+    [(_, body)] = sent
+    assert "*CineSesc*\n• *Cría cuervos* - sua lista - hoje 21h (+1)" in body
+    assert "IMS Paulista" not in body
+
+
+def test_a_run_goes_on_from_tomorrow_once_todays_last_session_started(db_path, sent):
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-17", "2026-10-18", ["2026-10-17T14:00:00", "2026-10-18T16:00:00"])
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", now=datetime(2026, 10, 17, 18, 0))
+
+    assert sent[0][1].endswith("sua lista - amanhã 16h")
+
+
+def test_a_session_with_no_time_and_a_run_with_unlisted_sessions_last_all_day(db_path, sent):
+    _seed(db_path)
+    _screening(db_path, 10, 1, "2026-10-17", "2026-10-17", ["2026-10-17T00:00:00"])
+    _screening(db_path, 12, 1, "2026-10-10", "2026-10-17", ["2026-10-10T20:00:00"], venue_id=2)
+
+    reply_module.reply_to_inbound(db_path, "5511988887777", now=datetime(2026, 10, 17, 18, 0))
+
+    assert sent[0][1].count("sua lista - hoje") == 2
+
+
+@pytest.mark.parametrize("operator, alerted", [("+5511988887777", True), ("+5511900000000", False)])
+def test_a_waiting_venue_alert_goes_out_when_the_operator_writes(db_path, sent, monkeypatch, operator, alerted):
+    _seed(db_path)
+    monkeypatch.setattr(reply_module, "settings", dataclasses.replace(reply_module.settings, alert_whatsapp_number=operator))
+    calls = []
+    monkeypatch.setattr(reply_module, "alert_operator", lambda conn: calls.append(1))
+
+    assert reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+
+    assert bool(calls) == alerted
+    assert len(sent) == 1
+
+
+def test_a_failing_venue_alert_doesnt_stop_the_answer(db_path, sent, monkeypatch):
+    _seed(db_path)
+    monkeypatch.setattr(
+        reply_module, "settings", dataclasses.replace(reply_module.settings, alert_whatsapp_number="+5511988887777")
+    )
+
+    def broken(conn):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(reply_module, "alert_operator", broken)
+
+    assert reply_module.reply_to_inbound(db_path, "5511988887777", today=TODAY)
+    assert len(sent) == 1

@@ -42,7 +42,7 @@ def _match(
 def test_one_film_reads_as_cinema_title_source_and_session():
     line = digest.format_film_list([_match()], TODAY)
 
-    assert line == "CineSesc: *Um Cão Andaluz* (Un Chien Andalou) - sua lista - amanhã 17h"
+    assert line == "CineSesc: *Um Cão Andaluz* - sua lista - amanhã 17h"
 
 
 def test_the_list_never_contains_a_newline_tab_or_run_of_spaces():
@@ -70,13 +70,10 @@ def test_films_are_grouped_by_cinema_soonest_first():
 
 
 def test_a_long_alternate_title_is_cut_at_its_subtitle():
-    line = digest.format_film_list(
-        [_match(listing_title="Dr. Fantástico",
-                film_title="Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb")],
-        TODAY,
-    )
+    match = _match(listing_title="Dr. Fantástico",
+                   film_title="Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb")
 
-    assert "(Dr. Strangelove)" in line
+    assert digest.titles(match) == ("Dr. Fantástico", "Dr. Strangelove")
 
 
 def test_a_title_the_cinema_and_watchlist_agree_on_is_shown_once():
@@ -85,14 +82,18 @@ def test_a_title_the_cinema_and_watchlist_agree_on_is_shown_once():
     assert line == "CineSesc: *Old* - sua lista - amanhã 17h"
 
 
-def test_several_sessions_of_one_film_are_listed_together():
-    line = digest.format_film_list(
-        [_match(showtimes=(datetime(2026, 9, 23, 19, 0), datetime(2026, 10, 1, 16, 0)),
-                start=date(2026, 9, 23), end=date(2026, 10, 1))],
-        TODAY,
-    )
+def test_a_message_gives_the_next_session_and_counts_the_rest_which_the_page_lists():
+    match = _match(showtimes=(datetime(2026, 10, 1, 16, 0), datetime(2026, 9, 23, 19, 0), datetime(2026, 9, 23, 21, 30)),
+                   start=date(2026, 9, 23), end=date(2026, 10, 1))
 
-    assert "qua 23/09 19h; qui 01/10 16h" in line
+    assert digest.format_film_list([match], TODAY).endswith(" - sua lista - qua 23/09 19h (+2)")
+    assert digest.sessions(match, TODAY) == "qua 23/09 19h 21h30; qui 01/10 16h"
+
+
+def test_a_session_with_no_time_gives_just_its_day():
+    line = digest.format_film_list([_match(showtimes=(datetime(2026, 9, 20, 0, 0),))], TODAY)
+
+    assert line.endswith(" - amanhã")
 
 
 def test_a_run_whose_sessions_arent_all_known_stays_a_range():
@@ -169,10 +170,10 @@ def test_as_text_each_cinema_gets_a_heading_and_each_film_a_line():
     assert text == (
         "Filmes (3 filmes em 2 cinemas):\n\n"
         "*CineSesc*\n"
-        "• *Um Cão Andaluz* (Un Chien Andalou) - sua lista - amanhã 17h\n"
+        "• *Um Cão Andaluz* - sua lista - amanhã 17h\n"
         "• *Limite* - lista de Giulia - seg 21/09 20h\n\n"
         "*IMS Paulista*\n"
-        "• *E a vida continua* (Life, and Nothing More…) - sua lista - amanhã 18h"
+        "• *E a vida continua* - sua lista - amanhã 18h"
     )
 
 

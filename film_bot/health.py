@@ -76,11 +76,26 @@ def pending_alert(conn: sqlite3.Connection, slugs: list[str]) -> Alert | None:
     return alert if alert.down or alert.back else None
 
 
-def mark_sent(conn: sqlite3.Connection, alert: Alert) -> None:
-    for slug in alert.slugs_down:
-        conn.execute("UPDATE venue_health SET alerted_down = 1 WHERE venue_slug = ?", (slug,))
-    for slug in alert.slugs_back:
-        conn.execute("UPDATE venue_health SET alerted_down = 0 WHERE venue_slug = ?", (slug,))
+def mark_sent(conn: sqlite3.Connection, alert: Alert, wamid: str) -> None:
+    """Count the alert as told - until the webhook hears that `wamid` failed (undo_undelivered)."""
+    for slugs, alerted_down in ((alert.slugs_down, 1), (alert.slugs_back, 0)):
+        for slug in slugs:
+            conn.execute(
+                "UPDATE venue_health SET alerted_down = ?, alert_wamid = ? WHERE venue_slug = ?",
+                (alerted_down, wamid, slug),
+            )
+    conn.commit()
+
+
+def undo_undelivered(conn: sqlite3.Connection) -> None:
+    """Forget the alerts Meta accepted and then dropped, so what they said is still to be told.
+
+    A 200 from Meta only means accepted: the first five alerts all got one and all failed
+    minutes later (131049, 2026-11-14 to 12-20), leaving the operator told of nothing."""
+    conn.execute(
+        "UPDATE venue_health SET alerted_down = 1 - alerted_down, alert_wamid = NULL WHERE alert_wamid IN "
+        "(SELECT wamid FROM message_statuses WHERE status = 'failed')"
+    )
     conn.commit()
 
 

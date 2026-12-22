@@ -9,8 +9,8 @@ An unguessable token per subscriber stands in for a login: the page says whose l
 are on, so it mustn't be enumerable, but nothing on it is more private than those (public)
 Letterboxd watchlists.
 
-The styling is only what makes it readable on a phone (STYLE) - the visual design is still to be
-worked out with Thomas.
+The styling is only what makes it readable on a phone (STYLE), which is how Thomas wants it for now
+(2026-12-21).
 """
 
 from __future__ import annotations
@@ -19,9 +19,11 @@ import html
 import secrets
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 from film_bot import digest
 from film_bot.config import settings
+from film_bot.film_card import FilmCard
 from film_bot.models import Match
 
 PAGE_PREFIX = "/p/"
@@ -35,10 +37,15 @@ MAX_LISTED_DAYS = 14
 GROUP_PARAM = "por"
 BY_FILM = "filme"
 BY_CINEMA = "cinema"
+# Whose films to show, picked with ?lista=: every list mixed (the default), the subscriber's own,
+# or a followed one by its owner's name. A film on both lists is in each.
+LIST_PARAM = "lista"
+ALL_LISTS = "todas"
+OWN_LIST = "minha"
 
 # Readable on a phone, and nothing more (Thomas, 2026-10-26): the phone's own font, a margin,
 # breathing room, cinema links big enough to tap, the phone's light/dark setting, "novo" set
-# apart, and a readable line length on a computer. Colours, type and layout are still to decide.
+# apart, a small poster beside each film, and a readable line length on a computer.
 STYLE = """
 :root { color-scheme: light dark; }
 body { margin: 0 auto; max-width: 40rem; padding: 16px; font: 17px/1.5 system-ui, -apple-system, sans-serif; }
@@ -50,10 +57,20 @@ li { padding: 0.25em 0; }
 a.venue { min-height: 44px; box-sizing: border-box; }
 .sep { display: none; }
 .novo { font-weight: bold; }
+select { font: inherit; padding: 0.4em; min-height: 44px; }
+.film { display: flex; gap: 14px; margin: 1.75em 0 0; }
+.film > div { flex: 1; min-width: 0; }
+.film h2 { margin-top: 0; }
+.poster { width: 84px; height: 126px; object-fit: cover; flex: none; }
+.details { margin: 0 0 0.25em; font-size: 0.9em; }
+footer { margin: 3em 0 1em; font-size: 0.8em; }
 """
 NEW = '<span class="novo">novo</span>'
 
 NOTHING_ON = "Nenhum filme das suas listas está em cartaz agora nos cinemas que acompanho."
+NOTHING_ON_LIST = "Nenhum filme desta lista está em cartaz agora nos cinemas que acompanho."
+# The notice TMDB's API terms ask for, translated.
+TMDB_NOTICE = "Este produto usa a API do TMDB, mas não é endossado nem certificado pelo TMDB."
 
 
 def ensure_token(conn: sqlite3.Connection, subscriber_id: int) -> str:
@@ -104,56 +121,120 @@ def _line(fields: list[str]) -> str:
     return " - ".join(f for f in fields if f)
 
 
-def _switch(group: str) -> str:
-    """Plain links between the two groupings; the one shown isn't a link."""
+def _switch(group: str, shown_list: str) -> str:
+    """Plain links between the two groupings, keeping the list; the one shown isn't a link."""
     options = []
     for value, label in ((BY_FILM, "filme"), (BY_CINEMA, "cinema")):
-        options.append(label if value == group else f'<a href="?{GROUP_PARAM}={value}">{label}</a>')
+        query = {GROUP_PARAM: value, **({LIST_PARAM: shown_list} if shown_list != ALL_LISTS else {})}
+        options.append(label if value == group else f'<a href="?{html.escape(urlencode(query))}">{label}</a>')
     return "<p>Agrupar por: " + " · ".join(options) + "</p>"
 
 
-def _by_film(matches: list[Match], today: date, new: set[int]) -> list[str]:
+def _list_filter(shown_list: str, followed: list[str], group: str) -> str:
+    """The dropdown of lists, keeping the grouping. Picking one reloads the page by itself; the
+    button is only for a browser with JavaScript off."""
+    everything = "As duas listas" if len(followed) == 1 else "Todas as listas"
+    options = [(ALL_LISTS, everything), (OWN_LIST, "Só a minha"), *((name, f"Só a de {name}") for name in followed)]
+    rendered = "".join(
+        f'<option value="{html.escape(value)}"{" selected" if value == shown_list else ""}>{html.escape(label)}</option>'
+        for value, label in options
+    )
+    keep = f'<input type="hidden" name="{GROUP_PARAM}" value="{group}">' if group != BY_FILM else ""
+    return (
+        f'<form><label>Filmes de: <select name="{LIST_PARAM}" onchange="this.form.submit()">{rendered}</select></label>'
+        f"{keep}<noscript> <button>Filtrar</button></noscript></form>"
+    )
+
+
+def on_list(match: Match, shown_list: str) -> bool:
+    if shown_list == ALL_LISTS:
+        return True
+    if shown_list == OWN_LIST:
+        return match.is_own_watchlist
+    followed = match.also_on_display_names + ([] if match.is_own_watchlist else [match.watchlist_owner_display_name])
+    return shown_list in followed
+
+
+def _runtime(minutes: int) -> str:
+    hours, rest = divmod(minutes, 60)
+    return f"{hours}h{rest:02d}" if hours else f"{rest} min"
+
+
+def _film(card: FilmCard | None, body: list[str]) -> list[str]:
+    """`body` (title first) beside the film's poster, its details right under the title."""
+    card = card or FilmCard()
+    poster = (
+        # No alt text: the title is right beside it.
+        f'<img class="poster" src="{html.escape(card.poster_url)}" alt="" width="84" height="126" loading="lazy">'
+        if card.poster_url
+        else ""
+    )
+    facts = [str(card.year or ""), html.escape(card.directors or ""), _runtime(card.runtime) if card.runtime else ""]
+    if card.letterboxd_url:
+        facts.append(f'<a href="{html.escape(card.letterboxd_url)}">Letterboxd</a>')
+    details = " · ".join(f for f in facts if f)
+    title, *rest = body
+    return [
+        f'<section class="film">{poster}<div>',
+        title,
+        *([f'<p class="details">{details}</p>'] if details else []),
+        *rest,
+        "</div></section>",
+    ]
+
+
+def _by_film(matches: list[Match], today: date, new: set[int], cards: dict[int, FilmCard]) -> list[str]:
     parts = []
     for runs in digest.by_film(matches):
         # The soonest run's titles stand for the film: cinemas print them differently.
         first = runs[0]
         is_new = any(run.screening_id in new for run in runs)
-        parts.append(f"<h2>{_line([_title(first), NEW if is_new else '', html.escape(digest.source(first))])}</h2>")
-        parts.append("<ul>")
+        body = [f"<h2>{_line([_title(first), NEW if is_new else '', html.escape(digest.source(first))])}</h2>", "<ul>"]
         for run in runs:
             link = _link(run.detail_url)
             venue = html.escape(run.venue_name)
             venue = f'<a class="venue" href="{html.escape(link)}">{venue}</a>' if link else f'<span class="venue">{venue}</span>'
             # The cinema sits on its own line once styled; the separator is for the bare page.
             when = html.escape(digest.sessions(run, today, max_listed_days=MAX_LISTED_DAYS))
-            parts.append(f'<li>{venue}<span class="sep"> - </span>{when}</li>')
-        parts.append("</ul>")
+            body.append(f'<li>{venue}<span class="sep"> - </span>{when}</li>')
+        body.append("</ul>")
+        parts += _film(cards.get(first.tmdb_id), body)
     return parts
 
 
-def _by_cinema(matches: list[Match], today: date, new: set[int]) -> list[str]:
+def _by_cinema(matches: list[Match], today: date, new: set[int], cards: dict[int, FilmCard]) -> list[str]:
     parts = []
     for venue, films in digest.by_venue(matches):
         parts.append(f"<h2>{html.escape(venue)}</h2>")
-        parts.append("<ul>")
         for match in films:
             fields = [
                 _title(match, _link(match.detail_url)),
                 NEW if match.screening_id in new else "",
                 html.escape(digest.source(match)),
-                html.escape(digest.sessions(match, today, max_listed_days=MAX_LISTED_DAYS)),
             ]
-            parts.append(f"<li>{_line(fields)}</li>")
-        parts.append("</ul>")
+            when = html.escape(digest.sessions(match, today, max_listed_days=MAX_LISTED_DAYS))
+            parts += _film(cards.get(match.tmdb_id), [f"<div>{_line(fields)}</div>", f"<div>{when}</div>"])
     return parts
 
 
 def render(
-    display_name: str, matches: list[Match], today: date, new: set[int] | None = None, group: str = BY_FILM
+    display_name: str,
+    matches: list[Match],
+    today: date,
+    new: set[int] | None = None,
+    group: str = BY_FILM,
+    cards: dict[int, FilmCard] | None = None,
+    followed: list[str] | None = None,
+    shown_list: str = ALL_LISTS,
 ) -> str:
     """The page, as a complete HTML document. `new` holds the screening ids to mark as new;
-    `group` is BY_FILM (each film once, its cinemas under it) or BY_CINEMA."""
-    new = new or set()
+    `group` is BY_FILM (each film once, its cinemas under it) or BY_CINEMA; `cards` has each
+    film's details by tmdb id; `followed` names the owners of the other lists the subscriber
+    follows, and `shown_list` is the one picked (LIST_PARAM) - anything unknown shows them all."""
+    new, cards, followed = new or set(), cards or {}, followed or []
+    shown_list = shown_list if shown_list in (OWN_LIST, *followed) else ALL_LISTS
+    any_match = bool(matches)
+    matches = [m for m in matches if on_list(m, shown_list)]
     group = group if group in (BY_FILM, BY_CINEMA) else BY_FILM
     esc = html.escape
     parts = [
@@ -171,10 +252,13 @@ def render(
         "<h1>Filmes das suas listas em cartaz</h1>",
         f"<p>{esc(display_name)} · {esc(digest.format_headline(matches)) if matches else ''}</p>",
     ]
+    if any_match and followed:
+        parts.append(_list_filter(shown_list, followed, group))
     if not matches:
-        parts.append(f"<p>{esc(NOTHING_ON)}</p>")
+        parts.append(f"<p>{esc(NOTHING_ON_LIST if any_match else NOTHING_ON)}</p>")
     else:
-        parts.append(_switch(group))
-        parts += (_by_film if group == BY_FILM else _by_cinema)(matches, today, new)
+        parts.append(_switch(group, shown_list))
+        parts += (_by_film if group == BY_FILM else _by_cinema)(matches, today, new, cards)
+        parts.append(f"<footer>{esc(TMDB_NOTICE)}</footer>")
     parts += ["</body>", "</html>"]
     return "\n".join(parts) + "\n"

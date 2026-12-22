@@ -291,6 +291,54 @@ def fetch_film_details(tmdb_id: int, client: httpx.Client | None = None) -> Film
             client.close()
 
 
+@dataclass
+class TMDBCard:
+    directors: str | None
+    runtime: int | None
+    poster_path: str | None
+
+
+def _is_latin(name: str) -> bool:
+    return all("LATIN" in unicodedata.name(ch, "") for ch in name if ch.isalpha())
+
+
+def _display_name(member: dict, client: httpx.Client) -> str:
+    """A director's name in Latin letters: credits may have it in its own script ("Лариса
+    Шепитько"), and then the person's first Latin alias stands in."""
+    name = (member.get("name") or "").strip()
+    if _is_latin(name) or member.get("id") is None:
+        return name
+    resp = _get_with_retries(client, f"{TMDB_API_BASE}/person/{member['id']}", {"api_key": settings.tmdb_api_key})
+    aliases = resp.json().get("also_known_as") or []
+    return next((a.strip() for a in aliases if a.strip() and _is_latin(a)), name)
+
+
+def fetch_film_card(tmdb_id: int, client: httpx.Client | None = None) -> TMDBCard:
+    """Directors, runtime and poster, for display (film_card.py)."""
+    if not settings.tmdb_api_key:
+        raise TMDBError("TMDB_API_KEY is not set - see .env.example")
+
+    owns_client = client is None
+    client = client or _make_client()
+    try:
+        resp = _get_with_retries(
+            client,
+            f"{TMDB_API_BASE}/movie/{tmdb_id}",
+            {"api_key": settings.tmdb_api_key, "append_to_response": "credits"},
+        )
+        data = resp.json()
+        crew = (data.get("credits") or {}).get("crew", [])
+        names = [_display_name(m, client) for m in crew if m.get("job") == "Director"]
+        return TMDBCard(
+            directors=", ".join(dict.fromkeys(n for n in names if n)) or None,
+            runtime=data.get("runtime") or None,  # TMDB says 0 when it doesn't know
+            poster_path=data.get("poster_path"),
+        )
+    finally:
+        if owns_client:
+            client.close()
+
+
 def resolve_best_match(
     title: str,
     year: int | None = None,

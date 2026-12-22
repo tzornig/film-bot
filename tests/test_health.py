@@ -150,8 +150,8 @@ def test_a_blip_that_was_never_reported_has_no_recovery_message(db_path, sends, 
     assert sends["text"] == []
 
 
-def test_outside_the_window_the_approved_template_carries_the_alert(db_path, sends, monkeypatch):
-    monkeypatch.setattr(pipeline_module, "template_status", lambda name: "APPROVED")
+def test_outside_the_window_the_utility_template_carries_the_alert(db_path, sends, monkeypatch):
+    monkeypatch.setattr(pipeline_module, "template_review", lambda name: ("APPROVED", "UTILITY"))
     sesc = _Venue("cinesesc", "CineSesc", _forbidden())
     _run(db_path, monkeypatch, sesc)
     _run(db_path, monkeypatch, sesc)
@@ -299,4 +299,72 @@ def test_a_venue_no_longer_scraped_is_left_out(db_path):
     with get_connection(db_path) as conn:
         for _ in range(2):
             health.record(conn, "old-venue", "Old Venue", "404 Not Found")
+        assert health.pending_alert(conn, ["cinesesc"]) is None
+
+
+def test_the_template_isnt_used_while_meta_calls_it_marketing(db_path, sends, monkeypatch):
+    # Every one sent as MARKETING was accepted with a 200, then dropped (131049).
+    monkeypatch.setattr(pipeline_module, "template_review", lambda name: ("APPROVED", "MARKETING"))
+    sesc = _Venue("cinesesc", "CineSesc", _forbidden())
+    for _ in range(3):
+        _run(db_path, monkeypatch, sesc)
+
+    assert sends["text"] == [] and sends["venue_alert"] == []
+
+
+def _status(db_path, wamid, status):
+    conn = sqlite3.connect(db_path)
+    conn.execute("INSERT INTO message_statuses (wamid, status, raw) VALUES (?, ?, '{}')", (wamid, status))
+    conn.commit()
+    conn.close()
+
+
+def test_an_alert_meta_accepts_then_drops_is_sent_again(db_path, sends, monkeypatch):
+    _open_window(db_path)
+    sesc = _Venue("cinesesc", "CineSesc", _forbidden())
+    _run(db_path, monkeypatch, sesc)
+    _run(db_path, monkeypatch, sesc)
+    _status(db_path, "wamid.t", "failed")
+
+    monkeypatch.setattr(pipeline_module, "send_text", lambda to, body: sends["text"].append((to, body)) or "wamid.t2")
+    _run(db_path, monkeypatch, sesc)
+    assert len(sends["text"]) == 2
+
+    _status(db_path, "wamid.t2", "delivered")
+    _run(db_path, monkeypatch, sesc)
+    assert len(sends["text"]) == 2
+
+
+def test_a_dropped_recovery_message_is_sent_again(db_path, sends, monkeypatch, fake_screening):
+    _open_window(db_path)
+    wamids = iter(["wamid.1", "wamid.2", "wamid.3"])
+    monkeypatch.setattr(pipeline_module, "send_text", lambda to, body: sends["text"].append((to, body)) or next(wamids))
+    sesc = _Venue("cinesesc", "CineSesc", _forbidden())
+    _run(db_path, monkeypatch, sesc)
+    _run(db_path, monkeypatch, sesc)
+    sesc.outcome = [fake_screening]
+    _run(db_path, monkeypatch, sesc)
+    _status(db_path, "wamid.2", "failed")
+    _run(db_path, monkeypatch, sesc)
+
+    assert [body.endswith("Working again: CineSesc") for _, body in sends["text"]] == [False, True, True]
+
+
+def test_alerts_from_before_delivery_was_checked_are_told_again(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE venue_health (venue_slug TEXT PRIMARY KEY, venue_name TEXT NOT NULL, consecutive_failures "
+        "INTEGER NOT NULL DEFAULT 0, last_error TEXT, last_ok_at TEXT, alerted_down INTEGER NOT NULL DEFAULT 0)"
+    )
+    conn.execute("INSERT INTO venue_health VALUES ('cinesesc', 'CineSesc', 39, '403 Forbidden', NULL, 1)")
+    conn.commit()
+    conn.close()
+
+    init_db(path)
+    with get_connection(path) as conn:
+        assert health.pending_alert(conn, ["cinesesc"]).slugs_down == ["cinesesc"]
+        health.mark_sent(conn, health.pending_alert(conn, ["cinesesc"]), "wamid.new")
+    init_db(path)  # only the first time
+    with get_connection(path) as conn:
         assert health.pending_alert(conn, ["cinesesc"]) is None

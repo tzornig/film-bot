@@ -17,14 +17,21 @@ import json
 import logging
 import sqlite3
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from film_bot import digest, page
+from film_bot.config import settings
 from film_bot.matcher import find_new_matches
 from film_bot.models import Match, RawScreening, ResolvedScreening
 from film_bot.notifier import NotifierError, send_page_text, send_text
-from film_bot.pipeline import digits, load_match_subscribers, record_notification, record_sent_message
+from film_bot.pipeline import (
+    alert_operator,
+    digits,
+    load_match_subscribers,
+    record_notification,
+    record_sent_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +66,12 @@ def _replied_recently(conn: sqlite3.Connection, subscriber_id: int) -> bool:
     return row is not None
 
 
-def upcoming_screenings(conn: sqlite3.Connection, today: date) -> tuple[list[ResolvedScreening], dict[int, list[int]]]:
-    """Every stored screening of a known film with sessions from today on, merged into one per
+def upcoming_screenings(
+    conn: sqlite3.Connection, today: date, now: datetime | None = None
+) -> tuple[list[ResolvedScreening], dict[int, list[int]]]:
+    """Every stored screening of a known film with sessions still to come, merged into one per
     film per cinema, plus each merged screening's id -> all the screening ids it stands for.
+    Today's sessions that started before `now` are left out; without it, all of today counts.
 
     Merged because the DB keeps every run it has ever seen: a venue whose listing's start date
     moved has an older row for the same run, which would otherwise be listed twice.
@@ -74,16 +84,21 @@ def upcoming_screenings(conn: sqlite3.Connection, today: date) -> tuple[list[Res
         (today.isoformat(),),
     ).fetchall()
 
+    midnight = datetime.combine(today, time.min)
+    now = now or midnight
     merged: dict[tuple[int, int], dict] = {}
     for row in rows:
         start = date.fromisoformat(row["run_start_date"]) if row["run_start_date"] else today
         end = date.fromisoformat(row["run_end_date"]) if row["run_end_date"] else start
         showtimes = sorted(datetime.fromisoformat(s) for s in json.loads(row["showtimes"] or "[]"))
-        ahead = [s for s in showtimes if s.date() >= today]
+        # A 00:00 session is a date with no time (digest.sessions), so it lasts all day.
+        ahead = [s for s in showtimes if s >= now or s == midnight]
         # Where every session is listed, what's left starts at the next one; where only some are
         # (CineSesc lists a run's first), the run is only known to go on from today.
         complete = bool(showtimes) and showtimes[0].date() == start and showtimes[-1].date() == end
-        start = ahead[0].date() if complete and ahead else max(start, today)
+        if complete and not ahead:
+            continue  # its last session was earlier today
+        start = ahead[0].date() if complete else max(start, today)
         entry = merged.setdefault(
             (row["venue_id"], row["film_id"]), {"rows": [], "start": start, "end": end, "showtimes": set()}
         )
@@ -115,16 +130,32 @@ def upcoming_screenings(conn: sqlite3.Connection, today: date) -> tuple[list[Res
     return screenings, ids
 
 
-def current_matches(conn: sqlite3.Connection, subscriber_id: int, today: date) -> tuple[list[Match], dict[int, list[int]]]:
-    screenings, ids = upcoming_screenings(conn, today)
+def current_matches(
+    conn: sqlite3.Connection, subscriber_id: int, today: date, now: datetime | None = None
+) -> tuple[list[Match], dict[int, list[int]]]:
+    screenings, ids = upcoming_screenings(conn, today, now)
     subscribers = [s for s in load_match_subscribers(conn) if s.id == subscriber_id]
     return find_new_matches(screenings, subscribers, already_notified=set()), ids
 
 
-def reply_to_inbound(db_path: Path, from_number: str, today: date | None = None) -> bool:
+def followed_names(conn: sqlite3.Connection, subscriber_id: int) -> list[str]:
+    """Whose lists, besides their own, the subscriber follows."""
+    return [
+        source.owner_display_name
+        for subscriber in load_match_subscribers(conn) if subscriber.id == subscriber_id
+        for source in subscriber.watchlists if not source.is_own
+    ]
+
+
+def reply_to_inbound(
+    db_path: Path, from_number: str, today: date | None = None, now: datetime | None = None
+) -> bool:
     """Answer a message from `from_number` with that subscriber's current matches. False when
-    nothing was sent: not a subscriber, answered moments ago, or the send failed."""
-    today = today or date.today()
+    nothing was sent: not a subscriber, answered moments ago, or the send failed. The operator
+    also gets any venue alert that was waiting for their window to open."""
+    if today is None:
+        now = now or datetime.now()
+        today = now.date()
     with _lock:
         conn = sqlite3.connect(db_path, timeout=DB_TIMEOUT_SECONDS)
         conn.row_factory = sqlite3.Row
@@ -137,7 +168,13 @@ def reply_to_inbound(db_path: Path, from_number: str, today: date | None = None)
                 logger.info("subscriber %d answered under %s ago, not again", subscriber["id"], REPLY_COOLDOWN)
                 return False
 
-            matches, ids = current_matches(conn, subscriber["id"], today)
+            if digits(from_number) == digits(settings.alert_whatsapp_number):
+                try:
+                    alert_operator(conn)
+                except Exception:
+                    logger.exception("the venue alert failed")
+
+            matches, ids = current_matches(conn, subscriber["id"], today, now)
             body = digest.format_text(matches, REPLY_INTRO, today) if matches else NOTHING_ON
             try:
                 if matches:

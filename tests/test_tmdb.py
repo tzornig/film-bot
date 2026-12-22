@@ -408,3 +408,23 @@ def test_a_director_less_candidate_must_not_contradict_the_venues_year(with_fake
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert resolve_best_match("A Divina Comédia", year=2025, director="Ali Asgari", client=client) is None
+
+
+def test_a_film_card_has_the_directors_in_latin_letters_runtime_and_poster(monkeypatch):
+    import dataclasses
+
+    import film_bot.tmdb as tmdb
+
+    monkeypatch.setattr(tmdb, "settings", dataclasses.replace(tmdb.settings, tmdb_api_key="k"))
+
+    def handler(request):
+        if "/person/9" in request.url.path:
+            return httpx.Response(200, json={"name": "Лариса Шепитько", "also_known_as": ["Лариса Ш.", "Larisa Shepitko"]})
+        return httpx.Response(200, json={"runtime": 0, "poster_path": "/a.jpg", "credits": {"crew": [
+            {"job": "Director", "id": 9, "name": "Лариса Шепитько"}, {"job": "Writer", "id": 8, "name": "Someone"},
+            {"job": "Director", "id": 7, "name": "Joel Coen"}]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        card = tmdb.fetch_film_card(1, client=client)
+
+    assert (card.directors, card.runtime, card.poster_path) == ("Larisa Shepitko, Joel Coen", None, "/a.jpg")

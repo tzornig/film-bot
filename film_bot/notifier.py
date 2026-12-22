@@ -73,11 +73,19 @@ PAGE_BUTTON_TEXT = "Abrir minha página"
 TEMPLATE_LANGUAGE = "pt_BR"
 # The operator's alert that a venue stopped (or restarted) being read - health.py, sent only to
 # settings.alert_whatsapp_number. {{1}} is health.format_line's one line. English, as it's only
-# for Thomas (his choice, 2026-11-12). Submitted 2026-11-12 as UTILITY, id 993584789912230:
-#   "film-bot status update on the cinemas it reads: {{1}} This is an automatic message from the
-#   film-bot server."
-# Until Meta approves it the alert only goes out as text, when the operator's window is open.
-VENUE_ALERT_TEMPLATE = "venue_alert"
+# for Thomas (his choice, 2026-11-12). Submitted 2026-12-21 as UTILITY, id 1434928491773091:
+#   "Service update for your film-bot subscription: there is a change in the cinemas film-bot
+#   checks for you.
+#
+#   {{1}}
+#
+#   You receive this update because you asked to be told when a cinema in your subscription can no
+#   longer be read, or can be read again."
+# Meta's utility case for this is "account alerts" about a subscribed service, so it says it's one,
+# as watchlist_alert does. Its predecessor venue_alert ("film-bot status update on the cinemas it
+# reads: ...") didn't, was made MARKETING, and every one sent was dropped (131049).
+# While it isn't UTILITY the alert only goes out as text, when the operator's window is open.
+VENUE_ALERT_TEMPLATE = "venue_service_alert"
 VENUE_ALERT_LANGUAGE = "en"
 
 
@@ -161,7 +169,7 @@ def _make_client(**kwargs: object) -> httpx.Client:
 
 
 def send_venue_alert(to_whatsapp_number: str, summary: str, client: httpx.Client | None = None) -> str:
-    """The venue_alert template, with health.format_line's summary. Returns the wamid."""
+    """The venue_service_alert template, with health.format_line's summary. Returns the wamid."""
     return _send_template(
         to_whatsapp_number, VENUE_ALERT_TEMPLATE, [summary], client=client, language=VENUE_ALERT_LANGUAGE
     )

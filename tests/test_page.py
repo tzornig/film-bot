@@ -11,8 +11,9 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 import pytest
 
-from film_bot import page
+from film_bot import film_card, page
 from film_bot.db import init_db
+from film_bot.film_card import FilmCard
 from film_bot.models import Match
 from film_bot.webhook import make_server, render_page
 
@@ -101,7 +102,7 @@ def test_grouped_by_cinema_each_film_links_to_its_cinemas_page(db_path):
 
     assert '<a href="https://www.sescsp.org.br/programacao/cria-cuervos"><strong>Cria Cuervos</strong></a>' in body
     assert "<h2>CineSesc</h2>" in body and "<h2>IMS Paulista</h2>" in body
-    assert "sua lista - ter 20/10 19h30" in body
+    assert "sua lista</div>\n<div>ter 20/10 19h30</div>" in body
     # Titles are escaped, and a junk link ("0", seen from IMS) is left off rather than linked.
     assert "<strong>Close-up &lt;restaurado&gt;</strong>" in body
     assert 'href="0"' not in body
@@ -154,3 +155,122 @@ def test_the_server_serves_the_page_privately_and_404s_a_wrong_token(db_path):
     assert "Filmes das suas listas em cartaz" in ok.text
     assert by_cinema.status_code == 200
     assert missing.status_code == 404
+
+
+def test_the_page_drops_a_session_once_it_has_started(db_path):
+    token = _token(db_path)
+
+    assert "Cria Cuervos" in render_page(db_path, token, now=datetime(2026, 10, 20, 19, 0))
+    assert "Cria Cuervos" not in render_page(db_path, token, now=datetime(2026, 10, 20, 19, 31))
+
+
+CARD = FilmCard(year=1976, directors="Carlos Saura", runtime=107, poster_url="https://image.tmdb.org/t/p/w185/x.jpg",
+                letterboxd_url="https://letterboxd.com/film/cria-cuervos/")
+WHEN = datetime(2026, 10, 20, 19, 30)
+
+
+@pytest.mark.parametrize("group", [page.BY_FILM, page.BY_CINEMA])
+def test_each_film_shows_its_poster_and_details(group):
+    body = page.render("Thomas", [_match(1, "CineSesc", WHEN)], TODAY, group=group, cards={1: CARD})
+
+    assert '<img class="poster" src="https://image.tmdb.org/t/p/w185/x.jpg"' in body
+    assert (
+        '<p class="details">1976 · Carlos Saura · 1h47 · <a href="https://letterboxd.com/film/cria-cuervos/">Letterboxd</a></p>'
+    ) in body
+    assert page.TMDB_NOTICE in body
+
+
+def test_a_film_with_no_card_yet_is_still_listed():
+    body = page.render("Thomas", [_match(1, "CineSesc", WHEN)], TODAY, cards={})
+
+    assert "Cria Cuervos" in body and "<img" not in body and 'class="details"' not in body
+
+
+def test_the_filter_picks_whose_films_are_shown():
+    own = _match(1, "CineSesc", WHEN, tmdb_id=1, title="So Minha")
+    both = _match(2, "CineSesc", WHEN, tmdb_id=2, title="Das Duas")
+    both.also_on_display_names = ["Giulia"]
+    hers = _match(3, "CineSesc", WHEN, tmdb_id=3, title="So Dela")
+    hers.is_own_watchlist, hers.watchlist_owner_display_name = False, "Giulia"
+
+    def shown(picked):
+        body = page.render("Thomas", [own, both, hers], TODAY, followed=["Giulia"], shown_list=picked)
+        return [t for t in ("So Minha", "Das Duas", "So Dela") if t in body], body
+
+    assert shown(page.ALL_LISTS)[0] == ["So Minha", "Das Duas", "So Dela"]
+    assert shown(page.OWN_LIST)[0] == ["So Minha", "Das Duas"]
+    assert shown("Giulia")[0] == ["Das Duas", "So Dela"]
+    # A made-up list shows everything rather than nothing, and is never echoed back.
+    films, body = shown("<script>x")
+    assert films == ["So Minha", "Das Duas", "So Dela"] and "<script>" not in body
+    assert '<option value="todas" selected>As duas listas</option>' in body
+
+
+def test_the_filter_and_the_grouping_keep_each_other():
+    body = page.render("Thomas", [_match(1, "CineSesc", WHEN)], TODAY, group=page.BY_CINEMA, followed=["Giulia"],
+                       shown_list=page.OWN_LIST)
+
+    assert '<option value="minha" selected>Só a minha</option><option value="Giulia">Só a de Giulia</option>' in body
+    assert '<input type="hidden" name="por" value="cinema">' in body
+    assert '<a href="?por=filme&amp;lista=minha">filme</a>' in body
+
+
+def test_a_picked_list_with_nothing_on_says_so_and_keeps_the_filter():
+    body = page.render("Thomas", [_match(1, "CineSesc", WHEN)], TODAY, followed=["Giulia"], shown_list="Giulia")
+
+    assert page.NOTHING_ON_LIST in body and "<select" in body
+
+
+def test_no_filter_for_someone_who_only_has_their_own_list(db_path):
+    assert "<select" not in render_page(db_path, _token(db_path), TODAY)
+
+
+def test_the_served_page_reads_the_filter_and_the_stored_card(db_path):
+    conn = sqlite3.connect(db_path)
+    conn.execute("INSERT INTO subscribers (id, whatsapp_number, display_name) VALUES (2, '+5511977776666', 'Giulia')")
+    conn.execute("INSERT INTO watchlist_subscriptions (id, subscriber_id, letterboxd_username, is_own) VALUES (2, 1, 'giu', 0), (3, 2, 'giu', 1)")
+    conn.execute("INSERT INTO film_cards (film_id, directors, runtime, poster_path) VALUES (1, 'Carlos Saura', 107, '/x.jpg')")
+    conn.execute("INSERT INTO letterboxd_resolutions (slug, tmdb_id) VALUES ('cria-cuervos', 331482)")
+    # The server goes by the real date.
+    conn.execute("UPDATE screenings SET run_start_date = '2099-10-20', run_end_date = '2099-10-20', "
+                 "showtimes = '[\"2099-10-20T19:30:00\"]'")
+    conn.commit()
+    conn.close()
+    token = _token(db_path)
+    srv = make_server(0, db_path=db_path, on_inbound=lambda _: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/p/{token}"
+    try:
+        everything = httpx.get(base).text
+        hers = httpx.get(base, params={"lista": "Giulia"}).text
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    assert "Carlos Saura · 1h47" in everything and "https://letterboxd.com/film/cria-cuervos/" in everything
+    assert "/w185/x.jpg" in everything
+    assert "Cria Cuervos" not in hers and '<option value="Giulia" selected>' in hers
+
+
+def test_cards_are_fetched_once_for_watchlist_films_now_showing(db_path, monkeypatch):
+    from film_bot.db import get_connection
+    from film_bot.tmdb import TMDBCard, TMDBError
+
+    asked = []
+
+    def fetch(tmdb_id, client=None):
+        asked.append(tmdb_id)
+        if tmdb_id == 77 and asked.count(77) == 1:
+            raise TMDBError("timed out")
+        return TMDBCard("Carlos Saura", 107, "/x.jpg")
+
+    monkeypatch.setattr(film_card, "fetch_film_card", fetch)
+    with get_connection(db_path) as conn:
+        conn.execute("INSERT INTO films (id, tmdb_id, canonical_title) VALUES (3, 5, 'On no list')")
+        conn.execute("INSERT INTO screenings (id, venue_id, film_id, raw_title, run_start_date, dedup_key) "
+                     "VALUES (12, 1, 3, 'On no list', '2026-10-20', 'k')")
+        assert film_card.ensure_cards(conn, date(2026, 11, 1)) == 0  # nothing showing any more
+        assert film_card.ensure_cards(conn, TODAY) == 1
+        assert film_card.ensure_cards(conn, TODAY) == 1  # the one that failed
+        assert film_card.ensure_cards(conn, TODAY) == 0
+    assert sorted(asked) == [77, 77, 331482]

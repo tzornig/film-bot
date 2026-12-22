@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from film_bot import digest, health, listing_cleaner, page
+from film_bot import digest, film_card, health, listing_cleaner, page
 from film_bot.config import PROJECT_ROOT, settings
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
@@ -611,12 +611,15 @@ def _digest_template() -> str | None:
 TEXT_VENUE_ALERT = "text:venue_alert"
 
 
-def _alert_operator(conn: sqlite3.Connection, slugs: list[str], dry_run: bool) -> bool:
+def alert_operator(conn: sqlite3.Connection, dry_run: bool = False) -> bool:
     """Tell the operator - settings.alert_whatsapp_number, nobody else - about venues newly
-    failing or working again (health.py). Text while their window is open, else the venue_alert
-    template once Meta approves it; with neither, the alert waits for a later run, so it's only
-    marked as told once it has actually gone out."""
-    alert = health.pending_alert(conn, slugs)
+    failing or working again (health.py). Text while their window is open, else the
+    venue_service_alert template while Meta keeps it UTILITY: the alerts sent as MARKETING were
+    all dropped (131049). With neither, the alert waits for a later run or for the operator's
+    next message to the bot (reply.py), whichever comes first."""
+    if not dry_run:
+        health.undo_undelivered(conn)
+    alert = health.pending_alert(conn, [scraper.slug for scraper in SCRAPERS])
     if alert is None:
         return False
     line = health.format_line(alert)
@@ -630,11 +633,11 @@ def _alert_operator(conn: sqlite3.Connection, slugs: list[str], dry_run: bool) -
     try:
         if window_open(conn, number):
             wamid, template = send_text(number, health.format_text(alert)), TEXT_VENUE_ALERT
-        elif template_status(VENUE_ALERT_TEMPLATE) == "APPROVED":
+        elif template_review(VENUE_ALERT_TEMPLATE) == ("APPROVED", "UTILITY"):
             wamid, template = send_venue_alert(number, line), VENUE_ALERT_TEMPLATE
         else:
             logger.warning(
-                "venue alert held until the window opens or %s is approved: %s", VENUE_ALERT_TEMPLATE, line
+                "venue alert held until the window opens or %s is UTILITY: %s", VENUE_ALERT_TEMPLATE, line
             )
             return False
     except NotifierError as exc:
@@ -643,7 +646,7 @@ def _alert_operator(conn: sqlite3.Connection, slugs: list[str], dry_run: bool) -
     logger.info("sent the venue alert: %s (wamid=%s)", line, wamid)
     row = conn.execute("SELECT id FROM subscribers WHERE whatsapp_number = ?", (number,)).fetchone()
     record_sent_message(conn, wamid, row["id"] if row else None, template, line)
-    health.mark_sent(conn, alert)
+    health.mark_sent(conn, alert, wamid)
     return True
 
 
@@ -678,6 +681,12 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
         _match_unresolved_against_watchlists(conn, resolved_screenings)
         _resolve_by_original_title_hints(conn, resolved_screenings)
 
+        # Before the messages, whose button opens the page these are for.
+        try:
+            film_card.ensure_cards(conn)
+        except Exception:
+            logger.exception("fetching film cards failed")
+
         match_subscribers = load_match_subscribers(conn)
         matches = find_new_matches(resolved_screenings, match_subscribers, already_notified(conn))
         logger.info("%d new match(es) found across %d screening(s)", len(matches), len(resolved_screenings))
@@ -710,7 +719,7 @@ def run_pipeline(dry_run: bool = False, db_path: Path | None = None) -> Pipeline
 
         # Last, so subscribers' messages never wait on it; and guarded, so it can't fail the run.
         try:
-            _alert_operator(conn, [scraper.slug for scraper in SCRAPERS], dry_run)
+            alert_operator(conn, dry_run)
         except Exception:
             logger.exception("the venue alert failed")
 

@@ -164,6 +164,16 @@ CREATE TABLE IF NOT EXISTS film_details_fetched (
     fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- What a subscriber's page shows about a film, per TMDB (film_card.py). Only films on a page get
+-- one, each fetched once.
+CREATE TABLE IF NOT EXISTS film_cards (
+    film_id INTEGER PRIMARY KEY REFERENCES films(id) ON DELETE CASCADE,
+    directors TEXT,                 -- as displayed: "Joel Coen, Ethan Coen"
+    runtime INTEGER,                -- minutes
+    poster_path TEXT,               -- on TMDB's image server: "/abc.jpg"
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Whether each venue was read on recent runs, so the operator hears when one stops (health.py).
 CREATE TABLE IF NOT EXISTS venue_health (
     venue_slug TEXT PRIMARY KEY,
@@ -171,7 +181,8 @@ CREATE TABLE IF NOT EXISTS venue_health (
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,                -- the latest failure's short reason, e.g. "403 Forbidden"
     last_ok_at TEXT,                -- UTC
-    alerted_down INTEGER NOT NULL DEFAULT 0  -- the operator has been told it's down
+    alerted_down INTEGER NOT NULL DEFAULT 0, -- the operator has been told it's down
+    alert_wamid TEXT                -- the message that last changed alerted_down
 );
 """
 
@@ -194,6 +205,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(subscribers)")}
     if "page_token" not in columns:
         conn.execute("ALTER TABLE subscribers ADD COLUMN page_token TEXT")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(venue_health)")}
+    if "alert_wamid" not in columns:
+        conn.execute("ALTER TABLE venue_health ADD COLUMN alert_wamid TEXT")
+        # Alerts sent before this column weren't checked for delivery, and every one had been
+        # dropped by Meta (131049): nobody has been told about any venue yet.
+        conn.execute("UPDATE venue_health SET alerted_down = 0")
     # ALTER TABLE can't add a UNIQUE column; an index does the same job (NULLs never collide).
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS subscribers_page_token ON subscribers (page_token)")
 

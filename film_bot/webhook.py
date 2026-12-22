@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from film_bot import page, reply
+from film_bot import film_card, page, reply
 from film_bot.config import settings
 from film_bot.db import init_db
 from film_bot.logs import setup_logging
@@ -158,21 +158,33 @@ def handle_payload(payload: dict, db_path: Path, on_inbound: Callable[[str], Non
 
 
 def render_page(
-    db_path: Path, token: str, today: date | None = None, group: str = page.BY_FILM
+    db_path: Path,
+    token: str,
+    today: date | None = None,
+    group: str = page.BY_FILM,
+    now: datetime | None = None,
+    shown_list: str = page.ALL_LISTS,
 ) -> str | None:
     """The subscriber's page for this token, or None when no active subscriber has it."""
-    today = today or date.today()
+    if today is None:
+        now = now or datetime.now()
+        today = now.date()
     conn = sqlite3.connect(db_path, timeout=DB_TIMEOUT_SECONDS)
     conn.row_factory = sqlite3.Row
     try:
         subscriber = page.subscriber_for_token(conn, token)
         if subscriber is None:
             return None
-        matches, ids = reply.current_matches(conn, subscriber["id"], today)
+        matches, ids = reply.current_matches(conn, subscriber["id"], today, now)
         sent = page.recently_sent(conn, subscriber["id"])
         # A listed screening stands for every stored row of its run (reply.upcoming_screenings).
         new = {m.screening_id for m in matches if sent.intersection(ids[m.screening_id])}
-        return page.render(subscriber["display_name"], matches, today, new, group)
+        return page.render(
+            subscriber["display_name"], matches, today, new, group,
+            cards=film_card.load_cards(conn, {m.tmdb_id for m in matches}),
+            followed=reply.followed_names(conn, subscriber["id"]),
+            shown_list=shown_list,
+        )
     finally:
         conn.close()
 
@@ -200,8 +212,10 @@ class WebhookHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         if url.path.startswith(page.PAGE_PREFIX):
-            group = (parse_qs(url.query).get(page.GROUP_PARAM) or [page.BY_FILM])[0]
-            self._serve_page(url.path.removeprefix(page.PAGE_PREFIX), group)
+            query = parse_qs(url.query)
+            group = query.get(page.GROUP_PARAM, [page.BY_FILM])[0]
+            shown_list = query.get(page.LIST_PARAM, [page.ALL_LISTS])[0]
+            self._serve_page(url.path.removeprefix(page.PAGE_PREFIX), group, shown_list)
             return
         if url.path != WEBHOOK_PATH:
             self._reply(404)
@@ -240,9 +254,9 @@ class WebhookHandler(BaseHTTPRequestHandler):
             return
         self._reply(200)
 
-    def _serve_page(self, token: str, group: str) -> None:
+    def _serve_page(self, token: str, group: str, shown_list: str) -> None:
         try:
-            body = render_page(self.db_path, token, group=group)
+            body = render_page(self.db_path, token, group=group, shown_list=shown_list)
         except sqlite3.OperationalError:
             logger.exception("could not read the DB for a subscriber page")
             self._reply(503)

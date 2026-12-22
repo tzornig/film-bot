@@ -66,6 +66,21 @@ def sessions(match: Match, today: date, max_listed_days: int = MAX_LISTED_DAYS) 
     return f"de {_day(start, today)} a {_day(end, today)}"
 
 
+def next_session(match: Match, today: date) -> str:
+    """A message's short version of sessions(): the next one, and how many follow it - "sex 04/12
+    20h50 (+2)" (Thomas's choice, 2026-12-21). The page lists them all. A run whose sessions
+    aren't all known stays a range."""
+    start, end = match.run_start_date, match.run_end_date or match.run_start_date
+    ordered = sorted(set(match.showtimes))
+    if start is None or not ordered or ordered[0].date() != start or ordered[-1].date() != end:
+        return sessions(match, today)
+    first = ordered[0]
+    text = _day(first.date(), today)
+    if (first.hour, first.minute) != (0, 0):
+        text += f" {_time(first)}"
+    return f"{text} (+{len(ordered) - 1})" if len(ordered) > 1 else text
+
+
 # A title long enough to crowd out the rest of the line is shown up to its subtitle: "Dr.
 # Strangelove or: How I Learned to Stop Worrying and Love the Bomb" -> "Dr. Strangelove".
 MAX_ALT_TITLE_CHARS = 40
@@ -93,8 +108,8 @@ def titles(match: Match) -> tuple[str, str | None]:
 
 
 def _title(match: Match) -> str:
-    listed, known = titles(match)
-    return f"*{listed}* ({known})" if known else f"*{listed}*"
+    """Only the cinema's title: the watchlist's own, when it differs, is on the page."""
+    return f"*{titles(match)[0]}*"
 
 
 def _join_pt(items: list[str]) -> str:
@@ -145,7 +160,7 @@ def by_film(matches: list[Match]) -> list[list[Match]]:
 def _groups(matches: list[Match], today: date) -> list[tuple[str, list[str]]]:
     """(cinema, [one film's line, ...]), soonest cinema first."""
     return [
-        (venue, [" - ".join(filter(None, [_title(m), source(m), sessions(m, today)])) for m in venue_matches])
+        (venue, [" - ".join(filter(None, [_title(m), source(m), next_session(m, today)])) for m in venue_matches])
         for venue, venue_matches in by_venue(matches)
     ]
 
