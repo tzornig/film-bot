@@ -198,3 +198,14 @@ def test_a_double_bill_with_a_mismatched_number_of_sheets_gets_no_enrichment(mon
 
     assert {s.raw_title for s in screenings} == {"SANTUÁRIO", "CAIÇARA"}
     assert all(s.film_year is None and s.director is None for s in screenings)
+
+
+def test_html_entities_in_titles_are_decoded():
+    [screening] = cinemateca_module._group_into_screenings([{
+        "title": "A PAIXÃO DE JOANA D&#8217;ARC",
+        "start_date": "2026-12-15 20:00:00",
+        "url": "https://cinemateca.org.br/exibicao/a-paixao-de-joana-darc/",
+        "categories": [{"name": "Sessão"}],
+    }])
+
+    assert screening.raw_title == "A PAIXÃO DE JOANA D’ARC"

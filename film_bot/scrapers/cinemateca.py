@@ -7,6 +7,7 @@ https://cinemateca.org.br/wp-json/tribe/events/v1/events
 
 from __future__ import annotations
 
+import html
 import re
 import time
 from collections import defaultdict
@@ -65,7 +66,8 @@ def _group_into_screenings(events: list[dict]) -> list[RawScreening]:
     grouped: dict[str, list[dict]] = defaultdict(list)
     for event in events:
         if _is_screening(event):
-            grouped[event["title"].strip()].append(event)
+            # Titles come HTML-escaped: "A PAIXÃO DE JOANA D&#8217;ARC".
+            grouped[html.unescape(event["title"]).strip()].append(event)
 
     screenings = []
     for listing_title, group in grouped.items():
