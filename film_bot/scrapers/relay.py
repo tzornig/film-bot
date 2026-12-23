@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 # week-old copy means the Mac job has stopped - better a visible warning than stale alerts.
 MAX_AGE = timedelta(days=7)
 
+# The Mac uploads at least the newsletter's feed every evening, so a longer gap is worth a mention.
+MAC_SILENT_AFTER = timedelta(days=1)
+
 _DATE_FIELDS = {"run_start_date", "run_end_date"}
 
 RELAY_DIR = "data/relay"
@@ -35,6 +38,21 @@ RELAY_DIR = "data/relay"
 def remote_path_for(slug: str, suffix: str = "json") -> str:
     """Where scripts/relay_venues.py uploads a venue, and RelayedScraper reads it on the VPS."""
     return f"/opt/film-bot/{RELAY_DIR}/{slug}.{suffix}"
+
+
+def mac_status(relay_dir: Path, now: datetime | None = None) -> str:
+    """Whether the Mac is still uploading, in a few words for the operator's alert (health.py).
+
+    Judged by the newest upload of any kind. A venue's own copy can't tell: the Mac keeps the last
+    one when the venue lists nothing, so an old copy looks the same whether the Mac or the venue
+    went quiet."""
+    uploads = [path.stat().st_mtime for path in relay_dir.glob("*") if path.suffix in (".json", ".xml")]
+    if not uploads:
+        return "nothing uploaded by the Mac relay"
+    last = datetime.fromtimestamp(max(uploads))
+    if (now or datetime.now()) - last > MAC_SILENT_AFTER:
+        return f"Mac relay silent since {last:%d/%m}"
+    return "Mac relay running"
 
 
 def to_json(screenings: list[RawScreening], fetched_at: datetime | None = None) -> str:

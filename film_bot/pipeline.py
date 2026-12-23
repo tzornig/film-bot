@@ -47,7 +47,7 @@ from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
 from film_bot.scrapers.ims import ImsScraper
 from film_bot.scrapers.newsletter import Newsletter, NewsletterSilent, NewsletterVenue
-from film_bot.scrapers.relay import RELAY_DIR, RelayedScraper
+from film_bot.scrapers.relay import RELAY_DIR, RelayedScraper, mac_status
 from film_bot.scrapers.spcine import SpcineScraper
 from film_bot.scrapers.velox import VeloxScraper
 from film_bot.sync import get_watchlist_tmdb_ids, sync_watchlist
@@ -198,8 +198,10 @@ def _scrape(scraper: Scraper) -> tuple[list[RawScreening], str | None]:
         # A healthy venue almost never has literally zero listings - more likely its page
         # structure changed and the scraper needs fixing (see plan's "self-monitoring" step).
         logger.warning("scraper %s returned zero screenings", scraper.slug)
-        # A relayed venue lists nothing when the Mac's copy is missing or over a week old.
-        problem = "nothing listed; Mac relay stopped?" if isinstance(scraper, RelayedScraper) else "nothing listed"
+        problem = "nothing listed"
+        if isinstance(scraper, RelayedScraper):
+            # Its programme may be empty, or the Mac may have stopped bringing it: say which.
+            problem = f"no listings found; {mac_status(scraper.path.parent)}"
     except httpx.HTTPError as exc:
         logger.warning("scraper %s failed: %s", scraper.slug, exc)
         problem = _failure_reason(exc)

@@ -80,8 +80,10 @@ def test_two_directors_are_split_and_a_day_across_new_year_gets_the_right_year(m
     assert film.showtimes == [datetime(2027, 1, 1, 9, 0)] and film.director == "Ana Silva, Bia Souza"
 
 
-def test_a_newsletter_gone_quiet_is_an_error_not_an_empty_programme(monkeypatch):
-    with pytest.raises(NewsletterSilent, match="no newsletter since 14/12"):
+def test_a_newsletter_gone_quiet_is_an_error_not_an_empty_programme(monkeypatch, tmp_path):
+    monkeypatch.setattr(nl, "RELAYED_FEED", tmp_path / "newsletter.xml")
+    nl.RELAYED_FEED.write_text("<rss/>")
+    with pytest.raises(NewsletterSilent, match="no newsletter since 14/12; Mac relay running"):
         _newsletter(monkeypatch).screenings("cinesesc", NOW + timedelta(days=9))
 
 

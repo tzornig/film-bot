@@ -229,13 +229,14 @@ def test_listing_nothing_fails_a_cinema_but_not_one_read_from_the_newsletter(db_
     assert "Cine Tutu (nothing listed)" in body and "24 de Maio" not in body
 
 
-def test_a_relayed_venue_listing_nothing_points_at_the_mac_relay(db_path, sends, monkeypatch, tmp_path):
+def test_a_relayed_venue_listing_nothing_says_whether_the_mac_is_uploading(db_path, sends, monkeypatch, tmp_path):
     _open_window(db_path)
+    (tmp_path / "newsletter.xml").write_text("<rss/>")
     cinemateca = RelayedScraper(_Venue("cinemateca-brasileira", "Cinemateca Brasileira", _forbidden()), tmp_path / "x.json")
     _run(db_path, monkeypatch, cinemateca)
     _run(db_path, monkeypatch, cinemateca)
 
-    assert "Cinemateca Brasileira (nothing listed; Mac relay stopped?)" in sends["text"][0][1]
+    assert "Cinemateca Brasileira (no listings found; Mac relay running)" in sends["text"][0][1]
 
 
 def test_a_crashing_scraper_counts_as_down(db_path, sends, monkeypatch):

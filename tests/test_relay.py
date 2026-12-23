@@ -1,11 +1,12 @@
 """Tests for the relayed-venue fallback (Cinemateca scraped on the Mac, read on the VPS)."""
 
+import os
 from datetime import date, datetime, timedelta
 
 import httpx
 
 from film_bot.models import RawScreening
-from film_bot.scrapers.relay import RelayedScraper, from_json, to_json
+from film_bot.scrapers.relay import RelayedScraper, from_json, mac_status, to_json
 
 
 class _Live:
@@ -68,3 +69,28 @@ def test_a_stale_or_missing_copy_gives_nothing(tmp_path):
     assert scraper.fetch_screenings() == []
     path.write_text(to_json([_screening()], fetched_at=datetime.now() - timedelta(days=8)))
     assert scraper.fetch_screenings() == []
+
+
+def _upload(path, when):
+    path.write_text("x")
+    os.utime(path, (when.timestamp(), when.timestamp()))
+
+
+def test_the_mac_is_judged_by_its_newest_upload_not_the_empty_venues_old_copy(tmp_path):
+    now = datetime(2026, 12, 23, 8)
+    _upload(tmp_path / "cinemateca-brasileira.json", datetime(2026, 12, 19, 22, 16))
+    _upload(tmp_path / "newsletter.xml", datetime(2026, 12, 22, 22))
+    assert mac_status(tmp_path, now) == "Mac relay running"
+
+
+def test_a_mac_that_stopped_uploading_is_named_with_the_day_it_did(tmp_path):
+    now = datetime(2026, 12, 23, 8)
+    _upload(tmp_path / "newsletter.xml", datetime(2026, 12, 19, 22, 16))
+    # An upload cut short isn't one.
+    _upload(tmp_path / "ims-paulista.json.tmp", datetime(2026, 12, 22, 22))
+    assert mac_status(tmp_path, now) == "Mac relay silent since 19/12"
+
+
+def test_a_mac_that_never_uploaded_anything(tmp_path):
+    assert mac_status(tmp_path) == "nothing uploaded by the Mac relay"
+    assert mac_status(tmp_path / "missing") == "nothing uploaded by the Mac relay"

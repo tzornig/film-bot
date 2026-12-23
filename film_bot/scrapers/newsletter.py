@@ -36,7 +36,7 @@ from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 from film_bot.config import PROJECT_ROOT
 from film_bot.models import NEWSLETTER, RawScreening
 from film_bot.scrapers.base import make_client
-from film_bot.scrapers.relay import RELAY_DIR
+from film_bot.scrapers.relay import RELAY_DIR, mac_status
 
 logger = logging.getLogger(__name__)
 
@@ -234,8 +234,10 @@ class Newsletter:
         an issue only covers two or three days."""
         now = now or datetime.now()
         latest, showings = self._load()
-        if latest is None or now - latest > SILENT_AFTER:
-            raise NewsletterSilent(f"no newsletter since {latest:%d/%m}; Mac relay stopped?" if latest else "the newsletter's feed is empty")
+        if latest is None:
+            raise NewsletterSilent("the newsletter's feed is empty")
+        if now - latest > SILENT_AFTER:
+            raise NewsletterSilent(f"no newsletter since {latest:%d/%m}; {mac_status(RELAYED_FEED.parent)}")
         films: dict[tuple[str, int | None], dict[datetime, Showing]] = defaultdict(dict)
         for showing in showings:
             if showing.venue_slug == slug and showing.when >= now:
