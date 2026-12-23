@@ -67,6 +67,19 @@ class LetterboxdEntry:
 
 
 @dataclass
+class Watchlist:
+    """A Letterboxd watchlist as read in one go."""
+
+    entries: list[LetterboxdEntry]
+    total: int | None  # how many films Letterboxd says it holds; None when the page didn't say
+
+    @property
+    def complete(self) -> bool:
+        """Whether every film was read, so one that's missing here really has left the list."""
+        return self.total is not None and len({entry.slug for entry in self.entries}) >= self.total
+
+
+@dataclass
 class ResolvedScreening:
     """A RawScreening once its raw_title has been resolved to a TMDB id (or not)."""
 

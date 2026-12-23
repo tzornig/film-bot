@@ -48,9 +48,25 @@ def test_fetch_watchlist_paginates_until_a_page_has_no_films():
         raise AssertionError(f"unexpected request to {request.url}")
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        entries = fetch_watchlist("testuser", client=client)
+        watchlist = fetch_watchlist("testuser", client=client)
 
-    assert {e.slug for e in entries} == {"little-women-2019", "parasite-2019", "city-of-god"}
+    assert {e.slug for e in watchlist.entries} == {"little-women-2019", "parasite-2019", "city-of-god"}
+    assert watchlist.total == 3
+    assert watchlist.complete
+
+
+@pytest.mark.parametrize("second_page", ['<div data-num-entries="4"></div>', "<p>Just a moment...</p>"])
+def test_a_watchlist_cut_short_is_not_complete(second_page):
+    pages = {"/testuser/watchlist/page/1/": _read("letterboxd_watchlist_page1.html").replace('"3"', '"4"')}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=pages.get(request.url.path, second_page))
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        watchlist = fetch_watchlist("testuser", client=client)
+
+    assert len(watchlist.entries) == 3
+    assert not watchlist.complete
 
 
 def test_fetch_watchlist_raises_on_missing_or_private_user():

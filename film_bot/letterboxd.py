@@ -14,7 +14,7 @@ import time
 import httpx
 from bs4 import BeautifulSoup
 
-from film_bot.models import LetterboxdEntry
+from film_bot.models import LetterboxdEntry, Watchlist
 from film_bot.scrapers.base import REQUEST_DELAY_SECONDS, make_client
 
 LETTERBOXD_BASE = "https://letterboxd.com"
@@ -22,6 +22,8 @@ LETTERBOXD_BASE = "https://letterboxd.com"
 # e.g. data-item-name="Little Women (2019)" -> ("Little Women", 2019)
 _TITLE_YEAR_RE = re.compile(r"^(.*)\s\((\d{4})\)$")
 _TMDB_ID_RE = re.compile(r'data-tmdb-id="(\d+)"')
+# The whole watchlist's size, stated on every page of it (verified live in December 2026)
+_TOTAL_RE = re.compile(r'data-num-entries="(\d+)"')
 
 
 class LetterboxdError(RuntimeError):
@@ -49,11 +51,12 @@ def _extract_entries(html: str) -> list[LetterboxdEntry]:
 
 def fetch_watchlist(
     username: str, client: httpx.Client | None = None, max_pages: int = 500
-) -> list[LetterboxdEntry]:
+) -> Watchlist:
     """Scrape a public Letterboxd watchlist, paginating until a page has no films left."""
     owns_client = client is None
     client = client or make_client()
     entries: list[LetterboxdEntry] = []
+    total = None
     try:
         page = 1
         while page <= max_pages:
@@ -66,6 +69,8 @@ def fetch_watchlist(
                     )
                 break
             resp.raise_for_status()
+            stated = _TOTAL_RE.search(resp.text)
+            total = int(stated.group(1)) if stated else None
             page_entries = _extract_entries(resp.text)
             if not page_entries:
                 break
@@ -75,7 +80,7 @@ def fetch_watchlist(
     finally:
         if owns_client:
             client.close()
-    return entries
+    return Watchlist(entries, total)
 
 
 def resolve_tmdb_id(slug: str, client: httpx.Client | None = None) -> int | None:
@@ -106,7 +111,7 @@ def fetch_watchlist_with_tmdb_ids(username: str) -> list[tuple[LetterboxdEntry, 
     a one-off sanity check but wasteful to call on every scheduled run.
     """
     with make_client() as client:
-        entries = fetch_watchlist(username, client=client)
+        entries = fetch_watchlist(username, client=client).entries
         results = []
         for entry in entries:
             tmdb_id = resolve_tmdb_id(entry.slug, client=client)
