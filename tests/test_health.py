@@ -15,6 +15,7 @@ from film_bot import health
 from film_bot.db import get_connection, init_db
 from film_bot.models import RawScreening
 from film_bot.notifier import NotifierError
+from film_bot.scrapers.base import Unreadable
 from film_bot.scrapers.newsletter import NewsletterVenue
 from film_bot.scrapers.relay import RelayedScraper
 
@@ -227,6 +228,20 @@ def test_listing_nothing_fails_a_cinema_but_not_one_read_from_the_newsletter(db_
 
     (_, body), = sends["text"]
     assert "Cine Tutu (nothing listed)" in body and "24 de Maio" not in body
+
+
+def test_a_venue_between_festivals_is_only_reported_when_its_site_cant_be_read(db_path, sends, monkeypatch):
+    _open_window(db_path)
+    ccbb = _Venue("ccbb", "CCBB São Paulo", [])
+    ccbb.may_list_nothing = True
+    _run(db_path, monkeypatch, ccbb)
+    _run(db_path, monkeypatch, ccbb)
+    assert sends["text"] == []
+
+    ccbb.outcome = Unreadable("no events found on its programme page")
+    _run(db_path, monkeypatch, ccbb)
+    _run(db_path, monkeypatch, ccbb)
+    assert "CCBB São Paulo (no events found on its programme page)" in sends["text"][0][1]
 
 
 def test_a_relayed_venue_listing_nothing_says_whether_the_mac_is_uploading(db_path, sends, monkeypatch, tmp_path):

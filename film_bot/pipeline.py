@@ -39,8 +39,9 @@ from film_bot.notifier import (
     template_review,
     template_status,
 )
-from film_bot.scrapers.base import Scraper
+from film_bot.scrapers.base import Scraper, Unreadable
 from film_bot.scrapers.belas_artes import BelasArtesScraper
+from film_bot.scrapers.ccbb import CcbbScraper
 from film_bot.scrapers.cine_marquise import CineMarquiseScraper
 from film_bot.scrapers.cine_tutu import CineTutuScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
@@ -86,6 +87,8 @@ SCRAPERS: list[Scraper] = [
     CinuspScraper(MARIA_ANTONIA, "cinusp-maria-antonia", "CinUSP Maria Antônia"),
     SpcineScraper("ccsp", "Centro Cultural São Paulo", "Spcine CCSP"),
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
+    # Film festivals only, with weeks of nothing in between.
+    CcbbScraper(),
 ]
 
 @dataclass
@@ -168,7 +171,7 @@ def _resolve(conn: sqlite3.Connection, title: str, year: int | None, director: s
 
 def _failure_reason(exc: Exception) -> str:
     """A scraper failure in a few words, for the operator's alert (health.py)."""
-    if isinstance(exc, NewsletterSilent):
+    if isinstance(exc, (NewsletterSilent, Unreadable)):
         return str(exc)
     if isinstance(exc, httpx.HTTPStatusError):
         return f"{exc.response.status_code} {exc.response.reason_phrase}".strip()
@@ -193,7 +196,7 @@ def _scrape(scraper: Scraper) -> tuple[list[RawScreening], str | None]:
             return [], _failure_reason(exc)
     try:
         raw_screenings = scraper.fetch_screenings()
-        if raw_screenings:
+        if raw_screenings or getattr(scraper, "may_list_nothing", False):
             return raw_screenings, None
         # A healthy venue almost never has literally zero listings - more likely its page
         # structure changed and the scraper needs fixing (see plan's "self-monitoring" step).

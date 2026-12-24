@@ -30,8 +30,17 @@ def make_client(**kwargs: object) -> httpx.Client:
     )
 
 
+class Unreadable(RuntimeError):
+    """The venue's site answered, but its programme can't be read. The message goes into the operator's
+    alert (health.py) as it is, so it should be a few plain words."""
+
+
 class Scraper(Protocol):
-    """Every venue scraper implements this."""
+    """Every venue scraper implements this.
+
+    One whose venue really does go weeks with nothing on also sets `may_list_nothing = True`, and
+    raises Unreadable when it can tell that something is wrong. For any other venue, an empty
+    programme counts as a failure."""
 
     slug: str
     name: str

@@ -1,0 +1,659 @@
+{
+ "sessions": [
+  {
+   "number": 1,
+   "films": [
+    "Ganga Zumba"
+   ]
+  },
+  {
+   "number": 2,
+   "films": [
+    "Esse mundo é meu"
+   ]
+  },
+  {
+   "number": 3,
+   "films": [
+    "Bahia de Todos os Santos"
+   ]
+  },
+  {
+   "number": 4,
+   "films": [
+    "O pagador de promessas"
+   ]
+  },
+  {
+   "number": 5,
+   "films": [
+    "Cinema Novo"
+   ]
+  },
+  {
+   "number": 6,
+   "films": [
+    "Barravento"
+   ]
+  },
+  {
+   "number": 7,
+   "films": [
+    "A grande cidade"
+   ]
+  },
+  {
+   "number": 8,
+   "films": [
+    "Pitanga"
+   ]
+  },
+  {
+   "number": 9,
+   "films": []
+  },
+  {
+   "number": 10,
+   "films": [
+    "A mulher de todos"
+   ]
+  },
+  {
+   "number": 11,
+   "films": []
+  },
+  {
+   "number": 12,
+   "films": [
+    "Menino de engenho"
+   ]
+  },
+  {
+   "number": 13,
+   "films": [
+    "Jardim de guerra"
+   ]
+  },
+  {
+   "number": 14,
+   "films": [
+    "Quilombo"
+   ]
+  },
+  {
+   "number": 15,
+   "films": [
+    "Malês"
+   ]
+  },
+  {
+   "number": 16,
+   "films": [
+    "Juliana do amor perdido"
+   ]
+  },
+  {
+   "number": 17,
+   "films": [
+    "Referências",
+    "Tudo que é apertado rasga"
+   ]
+  },
+  {
+   "number": 18,
+   "films": [
+    "Compasso de espera"
+   ]
+  },
+  {
+   "number": 19,
+   "films": [
+    "Quando o carnaval chegar"
+   ]
+  },
+  {
+   "number": 20,
+   "films": [
+    "O velho rei",
+    "Casa de antiguidades"
+   ]
+  },
+  {
+   "number": 21,
+   "films": [
+    "Bom dia, eternidade"
+   ]
+  },
+  {
+   "number": 22,
+   "films": [
+    "Tocaia no asfalto"
+   ]
+  },
+  {
+   "number": 23,
+   "films": [
+    "Câncer"
+   ]
+  },
+  {
+   "number": 24,
+   "films": [
+    "Cinema Novo"
+   ]
+  },
+  {
+   "number": 25,
+   "films": [
+    "Premonição",
+    "A grande feira"
+   ]
+  },
+  {
+   "number": 26,
+   "films": [
+    "Olhos de Cachoeira",
+    "Menino de engenho"
+   ]
+  },
+  {
+   "number": 27,
+   "films": [
+    "Lampião, o Rei do Cangaço"
+   ]
+  },
+  {
+   "number": 28,
+   "films": [
+    "Rio Babilônia"
+   ]
+  },
+  {
+   "number": 29,
+   "films": [
+    "Casa de antiguidades"
+   ]
+  },
+  {
+   "number": 30,
+   "films": [
+    "A grande feira"
+   ]
+  },
+  {
+   "number": 31,
+   "films": []
+  },
+  {
+   "number": 32,
+   "films": [
+    "Tocaia no asfalto"
+   ]
+  },
+  {
+   "number": 33,
+   "films": [
+    "Fernando Coni Campos: cada um vive como sonha"
+   ]
+  },
+  {
+   "number": 34,
+   "films": [
+    "Ladrões de cinema"
+   ]
+  },
+  {
+   "number": 35,
+   "films": [
+    "Câncer"
+   ]
+  },
+  {
+   "number": 36,
+   "films": [
+    "O terno do Zé",
+    "A mulher de todos"
+   ]
+  },
+  {
+   "number": 37,
+   "films": [
+    "Colagem",
+    "A grande cidade"
+   ]
+  },
+  {
+   "number": 38,
+   "films": [
+    "Compasso de espera"
+   ]
+  },
+  {
+   "number": 39,
+   "films": [
+    "Jardim de guerra"
+   ]
+  },
+  {
+   "number": 40,
+   "films": [
+    "Premonição",
+    "O pagador de promessas"
+   ]
+  },
+  {
+   "number": 41,
+   "films": [
+    "A idade da Terra"
+   ]
+  },
+  {
+   "number": 42,
+   "films": [
+    "Lampião, o Rei do Cangaço"
+   ]
+  },
+  {
+   "number": 43,
+   "films": [
+    "Ganga Zumba"
+   ]
+  },
+  {
+   "number": 44,
+   "films": []
+  },
+  {
+   "number": 45,
+   "films": [
+    "Referências",
+    "Tudo que é apertado rasga"
+   ]
+  },
+  {
+   "number": 46,
+   "films": [
+    "Riscados pela memória",
+    "Na boca do mundo"
+   ]
+  },
+  {
+   "number": 47,
+   "films": []
+  },
+  {
+   "number": 48,
+   "films": [
+    "Bom dia, eternidade"
+   ]
+  },
+  {
+   "number": 49,
+   "films": [
+    "Ladrões de cinema"
+   ]
+  },
+  {
+   "number": 50,
+   "films": []
+  },
+  {
+   "number": 51,
+   "films": [
+    "O velho rei",
+    "Um dia com Jerusa"
+   ]
+  },
+  {
+   "number": 52,
+   "films": [
+    "Pitanga"
+   ]
+  },
+  {
+   "number": 53,
+   "films": [
+    "Colagem",
+    "Barravento"
+   ]
+  },
+  {
+   "number": 54,
+   "films": [
+    "A idade da Terra"
+   ]
+  },
+  {
+   "number": 55,
+   "films": [
+    "Bahia de Todos os Santos"
+   ]
+  },
+  {
+   "number": 56,
+   "films": [
+    "Olhos de Cachoeira",
+    "Na boca do mundo"
+   ]
+  },
+  {
+   "number": 57,
+   "films": [
+    "Malês"
+   ]
+  },
+  {
+   "number": 58,
+   "films": [
+    "A mulher de todos"
+   ]
+  },
+  {
+   "number": 59,
+   "films": [
+    "Rio Babilônia"
+   ]
+  },
+  {
+   "number": 60,
+   "films": [
+    "Esse mundo é meu"
+   ]
+  },
+  {
+   "number": 61,
+   "films": [
+    "Juliana do amor perdido"
+   ]
+  },
+  {
+   "number": 62,
+   "films": [
+    "Quilombo"
+   ]
+  },
+  {
+   "number": 63,
+   "films": [
+    "Fernando Coni Campos: cada um vive como sonha"
+   ]
+  },
+  {
+   "number": 64,
+   "films": [
+    "Uma nega chamada Tereza"
+   ]
+  },
+  {
+   "number": 65,
+   "films": [
+    "Quando o carnaval chegar"
+   ]
+  },
+  {
+   "number": 66,
+   "films": [
+    "Riscados pela memória",
+    "Pitanga"
+   ]
+  },
+  {
+   "number": 67,
+   "films": []
+  },
+  {
+   "number": 68,
+   "films": []
+  },
+  {
+   "number": 69,
+   "films": [
+    "Câncer"
+   ]
+  },
+  {
+   "number": 70,
+   "films": []
+  },
+  {
+   "number": 71,
+   "films": []
+  },
+  {
+   "number": 72,
+   "films": [
+    "A idade da Terra"
+   ]
+  },
+  {
+   "number": 73,
+   "films": [
+    "A mulher de todos"
+   ]
+  }
+ ],
+ "films": [
+  {
+   "title": "Ganga Zumba",
+   "director": "Cacá Diegues",
+   "original_title": null,
+   "year": 1963
+  },
+  {
+   "title": "Esse mundo é meu",
+   "director": "Sérgio Ricardo",
+   "original_title": null,
+   "year": 1964
+  },
+  {
+   "title": "Bahia de Todos os Santos",
+   "director": "Trigueirinho Neto",
+   "original_title": null,
+   "year": 1960
+  },
+  {
+   "title": "O pagador de promessas",
+   "director": "Anselmo Duarte",
+   "original_title": null,
+   "year": 1962
+  },
+  {
+   "title": "Cinema Novo",
+   "director": "Eryk Rocha",
+   "original_title": null,
+   "year": 2016
+  },
+  {
+   "title": "Barravento",
+   "director": "Glauber Rocha",
+   "original_title": null,
+   "year": 1961
+  },
+  {
+   "title": "A grande cidade",
+   "director": "Cacá Diegues",
+   "original_title": null,
+   "year": 1966
+  },
+  {
+   "title": "Pitanga",
+   "director": "Beto Brant e Camila Pitanga",
+   "original_title": null,
+   "year": 2016
+  },
+  {
+   "title": "A mulher de todos",
+   "director": "Rogério Sganzerla",
+   "original_title": null,
+   "year": 1969
+  },
+  {
+   "title": "Menino de engenho",
+   "director": "Walter Lima Jr.",
+   "original_title": null,
+   "year": 1965
+  },
+  {
+   "title": "Jardim de guerra",
+   "director": "Neville D'Almeida",
+   "original_title": null,
+   "year": 1968
+  },
+  {
+   "title": "Quilombo",
+   "director": "Cacá Diegues",
+   "original_title": null,
+   "year": 1984
+  },
+  {
+   "title": "Malês",
+   "director": "Antonio Pitanga",
+   "original_title": null,
+   "year": 2024
+  },
+  {
+   "title": "Juliana do amor perdido",
+   "director": "Sérgio Ricardo",
+   "original_title": null,
+   "year": 1970
+  },
+  {
+   "title": "Referências",
+   "director": "Zózimo Bulbul",
+   "original_title": null,
+   "year": 2006
+  },
+  {
+   "title": "Tudo que é apertado rasga",
+   "director": "Fabio Rodrigues Filho",
+   "original_title": null,
+   "year": 2019
+  },
+  {
+   "title": "Compasso de espera",
+   "director": "Antunes Filho",
+   "original_title": null,
+   "year": 1973
+  },
+  {
+   "title": "Quando o carnaval chegar",
+   "director": "Cacá Diegues",
+   "original_title": null,
+   "year": 1972
+  },
+  {
+   "title": "O velho rei",
+   "director": "Ceci Alves",
+   "original_title": null,
+   "year": 2013
+  },
+  {
+   "title": "Casa de antiguidades",
+   "director": "João Paulo Miranda Maria",
+   "original_title": null,
+   "year": 2020
+  },
+  {
+   "title": "Bom dia, eternidade",
+   "director": "Rogério de Moura",
+   "original_title": null,
+   "year": 2010
+  },
+  {
+   "title": "Tocaia no asfalto",
+   "director": "Roberto Pires",
+   "original_title": null,
+   "year": 1962
+  },
+  {
+   "title": "Câncer",
+   "director": "Glauber Rocha",
+   "original_title": null,
+   "year": 1972
+  },
+  {
+   "title": "Premonição",
+   "director": "Pedro Abib",
+   "original_title": null,
+   "year": 2011
+  },
+  {
+   "title": "A grande feira",
+   "director": "Roberto Pires",
+   "original_title": null,
+   "year": 1961
+  },
+  {
+   "title": "Olhos de Cachoeira",
+   "director": "Adler Kibe Paz",
+   "original_title": null,
+   "year": 2020
+  },
+  {
+   "title": "Lampião, o Rei do Cangaço",
+   "director": "Carlos Coimbra",
+   "original_title": null,
+   "year": 1964
+  },
+  {
+   "title": "Rio Babilônia",
+   "director": "Neville D'Almeida",
+   "original_title": null,
+   "year": 1983
+  },
+  {
+   "title": "Fernando Coni Campos: cada um vive como sonha",
+   "director": "Luis Abramo e Pedro Rossi",
+   "original_title": null,
+   "year": 2025
+  },
+  {
+   "title": "Ladrões de cinema",
+   "director": "Fernando Coni Campos",
+   "original_title": null,
+   "year": 1977
+  },
+  {
+   "title": "O terno do Zé",
+   "director": "Fabiano Soares",
+   "original_title": null,
+   "year": 2012
+  },
+  {
+   "title": "Colagem",
+   "director": "David Neves",
+   "original_title": null,
+   "year": 1968
+  },
+  {
+   "title": "A idade da Terra",
+   "director": "Glauber Rocha",
+   "original_title": null,
+   "year": 1980
+  },
+  {
+   "title": "Riscados pela memória",
+   "director": "Alex Vidigal",
+   "original_title": null,
+   "year": 2018
+  },
+  {
+   "title": "Na boca do mundo",
+   "director": "Antonio Pitanga",
+   "original_title": null,
+   "year": 1978
+  },
+  {
+   "title": "Um dia com Jerusa",
+   "director": "Viviane Ferreira",
+   "original_title": null,
+   "year": 2020
+  },
+  {
+   "title": "Uma nega chamada Tereza",
+   "director": "Fernando Coni Campos",
+   "original_title": null,
+   "year": 1973
+  }
+ ]
+}

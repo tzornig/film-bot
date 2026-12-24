@@ -62,6 +62,7 @@ HEADINGS = {
     "CINUSP MARIA ANTÔNIA": "cinusp-maria-antonia",
     "CCSP": "ccsp",
     "CINESALA": "cinesala",
+    "CCBB": "ccbb",
 }
 
 # It comes out about three times a week, so this long without an issue is worth telling the operator.

@@ -3,7 +3,7 @@
 A WhatsApp bot that watches São Paulo's independent cinemas and tells you when a film on your
 Letterboxd watchlist is showing.
 
-Every morning it reads the programme of 14 venues (Cinemateca Brasileira, Belas Artes, IMS
+Every morning it reads the programme of 15 venues (Cinemateca Brasileira, Belas Artes, IMS
 Paulista, CineSesc, CinUSP, Cine Marquise and others), works out which film each listing actually
 is, checks those films against each subscriber's Letterboxd watchlist, and sends each person one
 WhatsApp message: what's on, where, and when. A button in every message opens a personal page with
@@ -69,7 +69,9 @@ Letterboxd watchlists ──scrape──▶ film ids ─────────
   music) are editorial prose mixed in with concerts and fairs. An LLM (Gemini) extracts the
   screenings, and every date, time, title, director and year it returns is checked against the
   page text. Anything not found there is dropped (`film_bot/llm.py`,
-  `film_bot/scrapers/belas_artes.py`).
+  `film_bot/scrapers/belas_artes.py`). CCBB lays out each film festival's page differently: there,
+  code reads the days and times, and the LLM only says which films each session shows
+  (`film_bot/scrapers/ccbb.py`).
 - **WhatsApp Business is strict.** Meta doesn't let a foreign number message Brazilian numbers
   (error 130497), so its free test number was no use; the bot runs on its own Brazilian number.
   Outside a 24-hour conversation window, only pre-approved message templates can be sent. They are
@@ -94,6 +96,7 @@ Letterboxd watchlists ──scrape──▶ film ids ─────────
 | CineSala | Velox Tickets' per-day programme |
 | Cine Tutu | Its own site's Squarespace JSON |
 | Centro Cultural São Paulo | The Circuito Spcine listing |
+| CCBB São Paulo | Its own site: film festivals only, a few times a year, their sessions matched to films by an LLM and verified |
 
 Where a venue's sessions are also listed elsewhere, the sources were compared with the venue's own
 site before choosing one. Ingresso.com, for example, misses Belas Artes' special sessions and Cine
