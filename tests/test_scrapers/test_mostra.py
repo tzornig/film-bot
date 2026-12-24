@@ -2,6 +2,7 @@
 and for how the pipeline tells its sessions beside the cinemas' own."""
 
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 
@@ -113,6 +114,50 @@ def test_no_programme_is_only_a_problem_once_the_festival_should_be_on(monkeypat
     scraper, _ = _at(date(2027, 10, 21), monkeypatch, EMPTY)
     with pytest.raises(Unreadable, match="edition 51"):
         scraper.fetch_screenings()
+
+
+def _renamed(*fields):
+    entries = json.loads(PROGRAMME)["data"]
+    return json.dumps({"status": True, "data": [{("x_" + k if k in fields else k): v for k, v in e.items()} for e in entries]})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        *(_renamed(field) for field in ("pro_data", "pro_hora", "pro_sala", "titulo", "id")),
+        json.dumps({"status": True, "sessoes": json.loads(PROGRAMME)["data"]}),
+        "{}",
+    ],
+    ids=["no date", "no time", "no room", "no title", "no film id", "sessions moved", "another answer"],
+)
+def test_a_feed_in_a_new_format_is_a_failure_even_before_the_festival(monkeypatch, answer):
+    scraper, _ = _at(date(2027, 9, 1), monkeypatch, answer)
+    with pytest.raises(Unreadable, match="format changed"):
+        scraper.fetch_screenings()
+
+
+def test_one_bad_entry_doesnt_cost_the_others(monkeypatch):
+    programme = json.loads(PROGRAMME)
+    programme["data"][0]["pro_data"] = ""
+    scraper, _ = _at(date(2026, 10, 10), monkeypatch, json.dumps(programme))
+    assert sum(len(s.showtimes) for s in scraper.fetch_screenings()) == len(programme["data"]) - 1
+
+
+def test_a_festival_thats_over_is_not_a_failure(monkeypatch):
+    scraper, _ = _at(date(2026, 11, 10), monkeypatch)
+    assert scraper.fetch_screenings() == []
+
+
+def test_the_operator_is_told_of_a_new_format_on_the_second_morning(told, monkeypatch):
+    alerts = []
+    monkeypatch.setattr(pipeline_module, "settings", replace(pipeline_module.settings, alert_whatsapp_number="+5511999999999"))
+    monkeypatch.setattr(pipeline_module, "send_text", lambda number, text: alerts.append(text) or "wamid.1")
+    scraper, _ = _at(date(2027, 9, 1), monkeypatch, _renamed("pro_data"))
+
+    told(scraper)
+    assert alerts == []
+    told(scraper)
+    assert len(alerts) == 1 and "Mostra SP (its programme's format changed)" in alerts[0]
 
 
 def test_a_feed_that_fails_is_a_failure(monkeypatch):

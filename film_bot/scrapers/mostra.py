@@ -41,6 +41,7 @@ YEAR_ZERO = 1976
 SEASON = (9, 10, 11)
 # By now it's about to open or already on, whatever the year: no programme means something broke.
 EXPECTED_FROM, EXPECTED_UNTIL = (10, 20), (10, 31)
+CHANGED = "its programme's format changed"
 
 # The cinemas the bot follows, by how the Mostra's room names start (CCSP's is at the end). The
 # "Cinesystem Belas Artes Frei Caneca" is another cinema, and not one of them.
@@ -104,15 +105,25 @@ def _text(value: object) -> str:
 
 
 def _parse(entries: list[dict], edition: int, today: date) -> list[RawScreening]:
-    """One screening per film per cinema, with the sessions still to come."""
+    """One screening per film per cinema, with the sessions still to come. Raises Unreadable if not one
+    entry can be read: the feed has changed, which mustn't pass for a festival with nothing left on."""
     runs: dict[tuple[str, str], list[tuple[datetime, dict]]] = defaultdict(list)
     names: dict[str, str] = {}
+    unread = 0
     for entry in entries:
-        when, title, room = _when(entry), _text(entry.get("titulo")), _text(entry.get("pro_sala"))
-        if when is None or not title or not room or when.date() < today:
+        when, film_id = _when(entry), _text(entry.get("id"))
+        title, room = _text(entry.get("titulo")), _text(entry.get("pro_sala"))
+        if when is None or not film_id or not title or not room:
+            unread += 1
+            continue
+        if when.date() < today:
             continue
         slug, names[slug] = _cinema(room)
-        runs[(slug, str(entry.get("id")))].append((when, entry))
+        runs[(slug, film_id)].append((when, entry))
+    if entries and unread == len(entries):
+        raise Unreadable(CHANGED)
+    if unread:
+        logger.warning("mostra: %d of %d entries couldn't be read", unread, len(entries))
 
     screenings = []
     for (slug, film_id), sessions in runs.items():
@@ -153,6 +164,8 @@ class MostraScraper:
             resp.raise_for_status()
             answer = resp.json()
         entries = answer.get("data") or []
+        if not entries and answer.get("status") is not False:
+            raise Unreadable(CHANGED)  # not the answer it gives for an edition that isn't out
         if not entries:
             if EXPECTED_FROM <= (today.month, today.day) <= EXPECTED_UNTIL:
                 raise Unreadable(f"no programme found for edition {edition}")
