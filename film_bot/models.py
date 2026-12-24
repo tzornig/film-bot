@@ -7,6 +7,8 @@ from datetime import date, datetime
 
 # RawScreening.source for a session read from Cinema em SP (scrapers/newsletter.py).
 NEWSLETTER = "newsletter"
+# And for one read from the Mostra SP's programme (scrapers/mostra.py).
+MOSTRA = "mostra"
 
 
 @dataclass
@@ -46,8 +48,11 @@ class RawScreening:
     # trusted ahead of the listing's own title (an LLM swaps in an older film by the same director
     # for recent ones - "O Convite" came back as "Don't Worry Darling" in testing).
     original_title_hint: str | None = None
-    # Where it was read when that isn't the venue's own site (NEWSLETTER), else None.
+    # Where it was read when that isn't the venue's own site (NEWSLETTER, MOSTRA), else None.
     source: str | None = None
+    # The cinema's name, from a source that covers many of them (MOSTRA) and so isn't named after the
+    # one the session is in; venue_slug is then that cinema's too.
+    venue_name: str | None = None
 
     def dedup_key(self) -> str:
         """Stable key identifying this run, so re-scraping it updates in place, not duplicates."""
@@ -131,3 +136,4 @@ class Match:
     # The other watchlists this film is also on, when it's on more than one - a film on both the
     # subscriber's own list and a followed one says so (see digest._source).
     also_on_display_names: list[str] = field(default_factory=list)
+    source: str | None = None  # RawScreening.source

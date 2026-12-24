@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from film_bot.config import PROJECT_ROOT, settings
 from film_bot.db import get_connection, init_db
 from film_bot.letterboxd import LetterboxdError
 from film_bot.matcher import find_new_matches
-from film_bot.models import NEWSLETTER, Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
+from film_bot.models import MOSTRA, NEWSLETTER, Match, MatchSubscriber, RawScreening, ResolvedScreening, WatchlistSource
 from film_bot.notifier import (
     SCREENING_ALERT_FOLLOWED_TEMPLATE,
     SCREENING_ALERT_TEMPLATE,
@@ -47,6 +48,7 @@ from film_bot.scrapers.cine_tutu import CineTutuScraper
 from film_bot.scrapers.cinemateca import CinematecaScraper
 from film_bot.scrapers.cinusp import CAMPUS, MARIA_ANTONIA, CinuspScraper
 from film_bot.scrapers.ims import ImsScraper
+from film_bot.scrapers.mostra import MostraScraper
 from film_bot.scrapers.newsletter import Newsletter, NewsletterSilent, NewsletterVenue
 from film_bot.scrapers.relay import RELAY_DIR, RelayedScraper, mac_status
 from film_bot.scrapers.spcine import SpcineScraper
@@ -89,6 +91,8 @@ SCRAPERS: list[Scraper] = [
     VeloxScraper("cinesala", "CineSala", "Sao-Paulo", "CINESALA", "CSL", "https://www.cinesala.com.br/em-cartaz"),
     # Film festivals only, with weeks of nothing in between.
     CcbbScraper(),
+    # A festival, in October: each of its sessions goes under the cinema it's in.
+    MostraScraper(),
 ]
 
 @dataclass
@@ -146,7 +150,9 @@ def _upsert_screening(conn: sqlite3.Connection, venue_id: int, film_id: int | No
 RESOLUTION_MAX_AGE_DAYS = 7
 
 
-def _resolve(conn: sqlite3.Connection, title: str, year: int | None, director: str | None) -> TMDBResult | None:
+def _resolve(
+    conn: sqlite3.Connection, title: str, year: int | None, director: str | None, client: httpx.Client | None = None
+) -> TMDBResult | None:
     """resolve_best_match, remembered in tmdb_resolutions. A TMDBError is never stored, so a failed
     lookup is simply retried next run."""
     query = json.dumps([title, year, director], ensure_ascii=False)
@@ -160,7 +166,7 @@ def _resolve(conn: sqlite3.Connection, title: str, year: int | None, director: s
             return None
         return TMDBResult(row["tmdb_id"], row["title"], row["original_title"], row["release_year"])
 
-    result = resolve_best_match(title, year=year, director=director)
+    result = resolve_best_match(title, year=year, director=director, client=client)
     conn.execute(
         "INSERT OR REPLACE INTO tmdb_resolutions (query, tmdb_id, title, original_title, release_year) "
         "VALUES (?, ?, ?, ?, ?)",
@@ -229,41 +235,47 @@ def _scrape_and_resolve(conn: sqlite3.Connection, scraper: Scraper) -> tuple[lis
     if not raw_screenings:
         return [], problem
 
-    # The newsletter prints plain titles, each with its year and director: nothing to clean.
+    # The newsletter and the Mostra print plain titles, each with its year and director: nothing to
+    # clean (and the Mostra's 393 films would take the LLM's free tier some 40 minutes).
     raw_screenings = [
-        cleaned for raw in raw_screenings for cleaned in ([raw] if raw.source == NEWSLETTER else listing_cleaner.clean(raw))
+        cleaned
+        for raw in raw_screenings
+        for cleaned in ([raw] if raw.source in (NEWSLETTER, MOSTRA) else listing_cleaner.clean(raw))
     ]
 
-    venue_id = _upsert_venue(conn, scraper.slug, scraper.name)
     resolved: list[ResolvedScreening] = []
-    for raw in raw_screenings:
-        query_title = raw.original_title or raw.search_title or raw.raw_title
-        try:
-            result = _resolve(conn, query_title, raw.film_year, raw.director)
-        except TMDBError as exc:
-            logger.warning("TMDB lookup failed for %r: %s", query_title, exc)
-            result = None
+    # One connection for the lot: opening one per request took the Mostra's 393 films ten minutes.
+    with httpx.Client(timeout=15.0) as client:
+        for raw in raw_screenings:
+            venue_slug, venue_name = (raw.venue_slug, raw.venue_name) if raw.venue_name else (scraper.slug, scraper.name)
+            venue_id = _upsert_venue(conn, venue_slug, venue_name)
+            query_title = raw.original_title or raw.search_title or raw.raw_title
+            try:
+                result = _resolve(conn, query_title, raw.film_year, raw.director, client)
+            except TMDBError as exc:
+                logger.warning("TMDB lookup failed for %r: %s", query_title, exc)
+                result = None
 
-        film_id = None
-        canonical_title = None
-        if result is None:
-            logger.info("could not resolve to a TMDB id: %r", raw.raw_title)
-        else:
-            film_id = _upsert_film(conn, result.tmdb_id, result.title, result.release_year)
-            canonical_title = conn.execute(
-                "SELECT canonical_title FROM films WHERE id = ?", (film_id,)
-            ).fetchone()["canonical_title"]
+            film_id = None
+            canonical_title = None
+            if result is None:
+                logger.info("could not resolve to a TMDB id: %r", raw.raw_title)
+            else:
+                film_id = _upsert_film(conn, result.tmdb_id, result.title, result.release_year)
+                canonical_title = conn.execute(
+                    "SELECT canonical_title FROM films WHERE id = ?", (film_id,)
+                ).fetchone()["canonical_title"]
 
-        screening_row_id = _upsert_screening(conn, venue_id, film_id, raw)
-        resolved.append(
-            ResolvedScreening(
-                screening_id=screening_row_id,
-                venue_name=scraper.name,
-                tmdb_id=result.tmdb_id if result else None,
-                raw_screening=raw,
-                canonical_title=canonical_title,
+            screening_row_id = _upsert_screening(conn, venue_id, film_id, raw)
+            resolved.append(
+                ResolvedScreening(
+                    screening_id=screening_row_id,
+                    venue_name=venue_name,
+                    tmdb_id=result.tmdb_id if result else None,
+                    raw_screening=raw,
+                    canonical_title=canonical_title,
+                )
             )
-        )
     conn.commit()
     return resolved, problem
 
@@ -395,22 +407,46 @@ SAME_RUN_GAP = timedelta(days=10)
 def _drop_already_told(conn: sqlite3.Connection, matches: list[Match]) -> list[Match]:
     """Leave out a run the subscriber already heard about from the other source, or from an earlier
     issue of the newsletter: each issue lists the next few days of a run that may last weeks, under
-    its own row, and a venue's own site names and dates the same run differently again."""
+    its own row, and a venue's own site names and dates the same run differently again.
+
+    The Mostra's programme goes by session instead, against either source: a cinema lists its Mostra
+    sessions too, and may open the same film for a run of its own the week after. Each session is
+    told once, whichever source had it first; in the same morning it's the cinema's."""
     kept = []
-    for match in matches:
+    listed: dict[tuple[int, int, int], set[datetime]] = defaultdict(set)  # what this run tells, but for the Mostra's
+    for match in sorted(matches, key=lambda m: m.source == MOSTRA):
         row = conn.execute("SELECT venue_id, film_id, source FROM screenings WHERE id = ?", (match.screening_id,)).fetchone()
         others = conn.execute(
-            "SELECT s.source, COALESCE(s.run_end_date, s.run_start_date) AS last_day, n.screening_id IS NOT NULL AS told FROM screenings s "
+            "SELECT s.source, s.showtimes, COALESCE(s.run_end_date, s.run_start_date) AS last_day, "
+            "n.screening_id IS NOT NULL AS told FROM screenings s "
             "LEFT JOIN notifications_sent n ON n.screening_id = s.id AND n.subscriber_id = ? "
             "WHERE s.venue_id = ? AND s.film_id = ? AND s.id != ?",
             (match.subscriber_id, row["venue_id"], row["film_id"], match.screening_id),
         ).fetchall()
         since = ((match.run_start_date or date.today()) - SAME_RUN_GAP).isoformat()
         # Two listings on the venue's own site are two runs, as ever.
-        others = [o for o in others if NEWSLETTER in (row["source"], o["source"])]
-        if any(o["told"] for o in others) and any((o["last_day"] or "") >= since for o in others):
+        same_run = [o for o in others if NEWSLETTER in (row["source"], o["source"]) and MOSTRA not in (row["source"], o["source"])]
+        if any(o["told"] for o in same_run) and any((o["last_day"] or "") >= since for o in same_run):
             logger.info("%s at %s: already told of this run", match.film_title, match.venue_name)
             continue
+
+        run = (match.subscriber_id, row["venue_id"], row["film_id"])
+        told = {
+            datetime.fromisoformat(session)
+            for o in others if o["told"] and MOSTRA in (row["source"], o["source"])
+            for session in json.loads(o["showtimes"] or "[]")
+        }
+        if match.source == MOSTRA:
+            told |= listed[run]
+        fresh = [session for session in match.showtimes if session not in told]
+        if match.showtimes and not fresh:
+            logger.info("%s at %s: already told of these sessions", match.film_title, match.venue_name)
+            continue
+        if match.source == MOSTRA:
+            if len(fresh) < len(match.showtimes):
+                match = replace(match, showtimes=fresh, run_start_date=fresh[0].date(), run_end_date=fresh[-1].date())
+        else:
+            listed[run].update(match.showtimes)
         kept.append(match)
     return kept
 

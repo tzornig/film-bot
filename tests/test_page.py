@@ -286,3 +286,11 @@ def test_a_session_from_the_newsletter_says_so_and_sescs_own_programme_is_linked
         assert 'href="https://www.sescsp.org.br/programacao/?id=52&amp;unidade=CineSesc"' in body
     # The link to the programme matters most when nothing is on.
     assert "unidade=CineSesc" in page.render("Thomas", [], TODAY)
+
+
+def test_a_session_from_the_mostras_programme_says_so():
+    match = _match(1, "MIS", WHEN)
+    match.detail_url = "https://mostra.org/filmes/24-frames"
+
+    for group in (page.BY_FILM, page.BY_CINEMA):
+        assert "ter 20/10 19h30 (Mostra SP)" in page.render("Thomas", [match], TODAY, group=group)

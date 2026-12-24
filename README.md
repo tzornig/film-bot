@@ -4,10 +4,10 @@ A WhatsApp bot that watches São Paulo's independent cinemas and tells you when 
 Letterboxd watchlist is showing.
 
 Every morning it reads the programme of 15 venues (Cinemateca Brasileira, Belas Artes, IMS
-Paulista, CineSesc, CinUSP, Cine Marquise and others), works out which film each listing actually
-is, checks those films against each subscriber's Letterboxd watchlist, and sends each person one
-WhatsApp message: what's on, where, and when. A button in every message opens a personal page with
-every session.
+Paulista, CineSesc, CinUSP, Cine Marquise and others), and in October that of the Mostra SP film
+festival. It works out which film each listing actually is, checks those films against each
+subscriber's Letterboxd watchlist, and sends each person one WhatsApp message: what's on, where, and
+when. A button in every message opens a personal page with every session.
 
 It has run every day since September 2026 for its two users, my partner and me. Each of us also
 follows the other's watchlist, so a film on either list reaches both of us.
@@ -97,6 +97,7 @@ Letterboxd watchlists ──scrape──▶ film ids ─────────
 | Cine Tutu | Its own site's Squarespace JSON |
 | Centro Cultural São Paulo | The Circuito Spcine listing |
 | CCBB São Paulo | Its own site: film festivals only, a few times a year, their sessions matched to films by an LLM and verified |
+| Mostra SP (October) | The festival's programme API: some 400 films in more than 50 rooms, each session listed under its cinema |
 
 Where a venue's sessions are also listed elsewhere, the sources were compared with the venue's own
 site before choosing one. Ingresso.com, for example, misses Belas Artes' special sessions and Cine

@@ -58,6 +58,7 @@ def find_new_matches(
                     run_end_date=raw.run_end_date,
                     showtimes=raw.showtimes,
                     detail_url=raw.detail_url,
+                    source=raw.source,
                 )
             )
     return matches

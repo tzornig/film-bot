@@ -245,5 +245,5 @@ def test_the_later_pass_visits_no_site_and_covers_only_whats_down(run, db_path):
 def test_sesc_is_never_asked_directly():
     sesc = [s for s in pipeline_module.SCRAPERS if s.slug == "cinesesc" or s.slug.startswith("sesc-")]
     assert len(sesc) == 5 and all(isinstance(s, NewsletterVenue) for s in sesc)
-    # Every venue has a heading to be found under.
-    assert {s.slug for s in pipeline_module.SCRAPERS} == set(nl.HEADINGS.values())
+    # Every cinema has a heading to be found under. The Mostra SP is a festival, in many of them.
+    assert {s.slug for s in pipeline_module.SCRAPERS} - {"mostra-sp"} == set(nl.HEADINGS.values())

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from film_bot.models import Match
+from film_bot.models import MOSTRA, Match
+from film_bot.scrapers import mostra
 from film_bot.tmdb import normalize_title
 
 # Meta's limit is 1024 characters per parameter. Stay under it: a busy week (2026-09-19: 10 films
@@ -25,6 +26,10 @@ from film_bot.tmdb import normalize_title
 MAX_LIST_CHARS = 900
 
 _WEEKDAYS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+
+# Sources that are a festival: it screens each film once at several cinemas, so by cinema a message
+# would repeat every film. They get a heading of their own instead, with each film under it once.
+FESTIVALS = {MOSTRA: mostra.NAME}
 
 # Past this many distinct days, a film's sessions read as a range rather than a list.
 MAX_LISTED_DAYS = 3
@@ -157,12 +162,34 @@ def by_film(matches: list[Match]) -> list[list[Match]]:
     return list(groups.values())
 
 
+def _festival_next_session(runs: list[Match], today: date) -> str:
+    """The film's next session at the festival, which cinema it's at, and how many follow it in any of
+    them: "sáb 24/10 15h, MIS (+3)"."""
+    ordered = sorted({(session, run.venue_name) for run in runs for session in run.showtimes})
+    if not ordered:
+        return next_session(runs[0], today)
+    first, venue = ordered[0]
+    more = f" (+{len(ordered) - 1})" if len(ordered) > 1 else ""
+    return f"{_day(first.date(), today)} {_time(first)}, {venue}{more}"
+
+
 def _groups(matches: list[Match], today: date) -> list[tuple[str, list[str]]]:
-    """(cinema, [one film's line, ...]), soonest cinema first."""
-    return [
-        (venue, [" - ".join(filter(None, [_title(m), source(m), next_session(m, today)])) for m in venue_matches])
-        for venue, venue_matches in by_venue(matches)
+    """(cinema or festival, [one film's line, ...]), soonest first."""
+
+    def line(match: Match, when: str) -> str:
+        return " - ".join(filter(None, [_title(match), source(match), when]))
+
+    # Each with its first day, to put cinemas and festivals in one order.
+    groups = [
+        (films[0].run_start_date or date.max, venue, [line(m, next_session(m, today)) for m in films])
+        for venue, films in by_venue([m for m in matches if m.source not in FESTIVALS])
     ]
+    for festival, name in FESTIVALS.items():
+        films = by_film([m for m in matches if m.source == festival])
+        if films:
+            first_day = films[0][0].run_start_date or date.max
+            groups.append((first_day, name, [line(runs[0], _festival_next_session(runs, today)) for runs in films]))
+    return [(name, lines) for _, name, lines in sorted(groups, key=lambda group: group[:2])]
 
 
 def _trim(groups: list[tuple[str, list[str]]]) -> None:

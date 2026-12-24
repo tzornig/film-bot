@@ -116,10 +116,17 @@ def load_watchlist_films(conn: sqlite3.Connection) -> list[WatchlistFilm]:
 
 
 def _best_similarity(queries: list[str], titles: set[str]) -> float:
-    return max(
-        (difflib.SequenceMatcher(None, q, t).ratio() for q in queries for t in titles),
-        default=0.0,
-    )
+    """The closest pair's similarity, or 0 if none reaches MIN_SIMILARITY. The quick ratios are upper
+    bounds on the real one, so they rule out nearly every pair at a fraction of the cost - which a
+    festival's hundreds of films against every watchlist title needs."""
+    best = 0.0
+    for title in titles:
+        matcher = difflib.SequenceMatcher(None, b=title)  # it keeps what it works out about b
+        for query in queries:
+            matcher.set_seq1(query)
+            if matcher.real_quick_ratio() >= MIN_SIMILARITY and matcher.quick_ratio() >= MIN_SIMILARITY:
+                best = max(best, matcher.ratio())
+    return best if best >= MIN_SIMILARITY else 0.0
 
 
 def match_watchlist_film(

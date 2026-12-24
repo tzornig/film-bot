@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from film_bot import digest
-from film_bot.models import Match
+from film_bot.models import MOSTRA, Match
 
 TODAY = date(2026, 9, 19)
 
@@ -21,6 +21,7 @@ def _match(
     end=None,
     tmdb_id=1,
     also_on=(),
+    source=None,
 ):
     return Match(
         subscriber_id=1,
@@ -36,6 +37,7 @@ def _match(
         showtimes=list(showtimes),
         detail_url=None,
         also_on_display_names=list(also_on),
+        source=source,
     )
 
 
@@ -189,3 +191,24 @@ def test_an_over_long_text_drops_the_furthest_out_films_and_says_how_many():
     assert len(text) <= digest.MAX_TEXT_CHARS
     assert text.endswith(" filme(s)")
     assert "*Cinema 000*" in text and "*Cinema 079*" not in text
+
+
+def test_a_festival_has_a_heading_of_its_own_with_each_film_once_and_its_next_cinema():
+    def at(venue, when, title="Amor Possível", tmdb_id=1):
+        return _match(title, title, venue, showtimes=(when,), start=when.date(), tmdb_id=tmdb_id, source=MOSTRA)
+
+    matches = [
+        at("CineSesc", datetime(2026, 9, 29, 19, 15)),
+        at("Espaço Petrobras de Cinema", datetime(2026, 9, 21, 18, 0)),
+        at("MIS", datetime(2026, 9, 24, 15, 0), "24 Frames", tmdb_id=2),
+        _match("Limite", "Limite", "IMS Paulista", tmdb_id=3),
+    ]
+
+    assert digest.format_text(matches, "Em cartaz", TODAY) == (
+        "Em cartaz (3 filmes em 4 cinemas):\n\n"
+        "*IMS Paulista*\n"
+        "• *Limite* - sua lista - amanhã 17h\n\n"
+        "*Mostra SP*\n"
+        "• *Amor Possível* - sua lista - seg 21/09 18h, Espaço Petrobras de Cinema (+1)\n"
+        "• *24 Frames* - sua lista - qui 24/09 15h, MIS"
+    )

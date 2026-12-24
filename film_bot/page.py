@@ -25,7 +25,7 @@ from film_bot import digest
 from film_bot.config import settings
 from film_bot.film_card import FilmCard
 from film_bot.models import Match
-from film_bot.scrapers import newsletter
+from film_bot.scrapers import mostra, newsletter
 
 PAGE_PREFIX = "/p/"
 TOKEN_BYTES = 16
@@ -120,7 +120,11 @@ def _link(url: str | None) -> str | None:
 
 
 def _credit(url: str | None) -> str:
-    return f" (via {newsletter.NAME})" if url and url.startswith(NEWSLETTER_BASE) else ""
+    if url and url.startswith(NEWSLETTER_BASE):
+        return f" (via {newsletter.NAME})"
+    if url and url.startswith(mostra.SITE):
+        return f" ({mostra.NAME})"
+    return ""
 
 
 def _title(match: Match, link: str | None = None) -> str:

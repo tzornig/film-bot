@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     run_end_date TEXT,
     showtimes TEXT,                 -- JSON list of ISO datetimes
     detail_url TEXT,
-    source TEXT,                    -- 'newsletter' when not read from the venue's own site
+    source TEXT,                    -- 'newsletter' or 'mostra' when not read from the venue's own site
     first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
     -- Identifies one distinct "run" of a film at a venue, so re-scraping the same listing
     -- updates it in place instead of creating a duplicate (and re-notifying about it).
